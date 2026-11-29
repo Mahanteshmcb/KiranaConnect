@@ -1,5 +1,4 @@
 [build]
-base = "C:/Users/Mahantesh/DevelopmentProjects/KiranaConnect"
 command = "npm run build"
 publish = ".netlify/next"
 

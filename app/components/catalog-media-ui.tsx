@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ImagePlus, Trash2 } from "lucide-react";
-import { ErrorNote, Sheet } from "./ui";
+import { CategoryIcon, ErrorNote, Sheet } from "./ui";
 import type { CatalogProduct } from "@/lib/catalog-types";
 
 export async function catalogWrite<T>(endpoint:string,method:"POST"|"PATCH",body:FormData | object,key:string):Promise<T> {
@@ -20,10 +20,14 @@ export async function uploadProductPhoto(file:File,storeId:string | undefined,ke
   return (await catalogWrite<{ id:string }>("/api/catalog/images","POST",body,key)).id;
 }
 
-export function CatalogPhoto({ imageId,builtIn,name }:{ imageId?:string | null;builtIn?:string | null;name:string }) {
-  if (imageId) return <img className="catalog-picture" src={`/api/catalog/images/${imageId}`} alt={name} loading="lazy" />;
-  if (builtIn) return <div role="img" aria-label={name} className={`catalog-picture product-photo photo-${builtIn}`} />;
-  return <p className="subtle">No uploaded photo</p>;
+export function CatalogPhoto({ imageId,builtIn,name,categoryIcon,className = "catalog-picture" }:{
+  imageId?:string | null;builtIn?:string | null;name:string;categoryIcon?:string;className?:string;
+}) {
+  if (imageId) return <img className={className} src={`/api/catalog/images/${imageId}`} alt={name} loading="lazy" />;
+  return <div role={name ? "img" : undefined} aria-label={name || undefined} aria-hidden={name ? undefined : true}
+    className={`${className} product-photo photo-${builtIn || "plain"}`}>
+    {!builtIn && <CategoryIcon name={categoryIcon || "package"} />}
+  </div>;
 }
 
 export function PhotoEditor({ product,storeId,onClose,onSaved }:{
@@ -102,7 +106,7 @@ export function PhotoEditor({ product,storeId,onClose,onSaved }:{
       <strong>{product.name}</strong>
       <div className="kc-photo-gallery">
         <div className="kc-photo-stage">
-          <CatalogPhoto imageId={activeImage} builtIn={displayed.length ? null : product.image_path} name={product.name} />
+          <CatalogPhoto imageId={activeImage} builtIn={product.image_path} categoryIcon={product.category_icon} name={product.name} />
           {displayed.length > 1 && <>
             <button type="button" className="kc-photo-arrow kc-photo-prev" aria-label="Previous photo"
               onClick={() => setActive(index=>(index+displayed.length-1)%displayed.length)}><ChevronLeft size={19} /></button>

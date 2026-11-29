@@ -30,7 +30,7 @@ export function sameOrigin(request: Request) {
   invariant(request.headers.get("sec-fetch-site") !== "cross-site",403,"This request came from a different origin.");
   if (!origin) return;
   const url = new URL(request.url);
-  const configured = demoMode() ? process.env.APP_ORIGIN : requireEnv("APP_ORIGIN");
+  const configured = demoMode() ? process.env.APP_ORIGIN || undefined : requireEnv("APP_ORIGIN");
   const host = request.headers.get("host") ?? url.host;
   const expected = new URL(configured ?? `${url.protocol}//${host}`).origin;
   invariant(origin === expected,403,"This request came from a different origin.");

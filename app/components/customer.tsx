@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { Bell, ClipboardList, CreditCard, MapPin, MessageCircle, RotateCcw, ShoppingBasket } from "lucide-react";
+import { Bell, ClipboardList, CreditCard, Mail, MapPin, MessageCircle, Phone, RotateCcw, ShoppingBasket } from "lucide-react";
 import { money, type Address, type DeliveryPricing, type Order, type Product, type ReorderResult, type Workspace } from "@/lib/domain";
 import type { Action } from "@/lib/actions";
 import { Empty, reference, Status, Timestamp } from "./ui";
@@ -81,8 +81,9 @@ export function Basket({ data, busy, update, onAddress, pay, reordered, dismissR
     {quote && !quote.in_range && <p role="alert">This store is outside the delivery range for this address.</p>}
     {quote?.in_range && !quote.is_open && <p role="alert">This store is currently closed.</p>}
     {quote?.in_range && subtotal < quote.minimum && <p className="subtle">Minimum basket {money(quote.minimum)}</p>}
+    {data.paymentMode === "disabled" && <p role="status" className="subtle">Checkout is paused. No payment can be taken.</p>}
     <button className="button wide" disabled={busy || !address || !quote?.in_range || subtotal < (quote?.minimum ?? 0) ||
-      !quote?.is_open || lines.some(line => !line.product || line.quantity > line.product.available)}
+      !quote?.is_open || data.paymentMode === "disabled" || lines.some(line => !line.product || line.quantity > line.product.available)}
       onClick={() => address && pay(address.id,lines.map(line => ({ id:line.store_product_id,quantity:line.quantity,price:line.product!.selling_price_paise })),subtotal+fee)}>
       <CreditCard size={17} /> {data.demo ? "Place demo order" : "Continue to payment"} {quote?.in_range && `· ${money(subtotal+fee)}`}
     </button>
@@ -182,7 +183,7 @@ export function CustomerOrders({ data, busy, mutate, pay, selected, buyAgain }: 
         <button className="quiet-button" onClick={() => { setOpened(order.id);setShowHelp(showHelp === order.id ? undefined : order.id); }}><MessageCircle size={15} /> Get help</button>
       </div>
       {opened === order.id && <div className="order-detail">
-        <OrderLines order={order} />{order.delivery_pricing && <FeeParts pricing={order.delivery_pricing} />}<p className="location-line"><MapPin size={15} /> {order.delivery_address_snapshot.address_line}</p>
+        <OrderLines order={order} />{order.delivery_pricing && <FeeParts pricing={order.delivery_pricing} />}<OrderContact order={order} />
         <ol className="timeline">{order.history.map((entry,index) => <li key={index}><Status value={entry.status} /> <Timestamp date={entry.created_at} />{entry.note && <p>{entry.note}</p>}</li>)}</ol>
         {order.refunds?.map((item,index) => <p className="location-line" key={index}>Refund {money(item.amount_paise)} <Status value={item.status} /></p>)}
         {order.substitutions.filter(item => item.status === "pending").map(item => <div className="substitution" key={item.id}>
@@ -211,6 +212,15 @@ export function OrderLines({ order }: { order:Order }) {
   return <ul className="order-lines">{order.items.map(item => <li key={item.id} className={item.is_fulfilled ? "" : "unfulfilled"}>
     <span>{item.quantity} × {item.product_name_snapshot}{!item.is_fulfilled && " · Unavailable"}</span><span>{money(item.unit_price_paise*item.quantity)}</span>
   </li>)}</ul>;
+}
+
+export function OrderContact({ order }:{ order:Order }) {
+  const contact=order.delivery_address_snapshot;
+  return <div className="order-contact">
+    <p className="location-line"><MapPin size={15} /> {contact.address_line}</p>
+    {contact.phone_number && <p className="location-line"><Phone size={15} /> <a href={`tel:${contact.phone_number}`}>{contact.phone_number}</a></p>}
+    {contact.email && <p className="location-line"><Mail size={15} /> <a href={`mailto:${contact.email}`}>{contact.email}</a></p>}
+  </div>;
 }
 
 export function Notifications({ data, mutate, busy }: { data:Workspace; mutate:Mutate; busy:boolean }) {

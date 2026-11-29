@@ -282,15 +282,18 @@ export function Shell() {
   async function sessionForm(event:FormEvent<HTMLFormElement>, register:boolean) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const email = String(form.get("email"));
+    const identity = String(form.get("identity") ?? "");
     const password = String(form.get("password"));
     const otp = String(form.get("otp") ?? "").trim();
     await handle(async () => {
-      const result = await send<{ confirmationRequired?:boolean }>("/api/session",register
-        ? { mode:"register",email,password,name:String(form.get("name")) }
-        : { mode:"login",email,password,...(otp ? { otp } : {}) });
+      const result = await send<{ confirmationRequired?:boolean;phone?:string }>("/api/session",register
+        ? { mode:"register",phone:String(form.get("phone")),email:String(form.get("email") ?? ""),password,name:String(form.get("name")) }
+        : { mode:"login",identity,password,...(otp ? { otp } : {}) });
+      if (result.confirmationRequired) {
+        router.push(`/account/phone-confirm?phone=${encodeURIComponent(result.phone ?? String(form.get("phone")))}`);
+        return;
+      }
       const next = await refresh();
-      if (result.confirmationRequired) { setToast("Check your email to confirm your account.");return; }
       if (!next.actor) throw new Error("This account could not be signed in.");
       setDrawer(undefined);setSearch("");
     });
@@ -381,6 +384,8 @@ export function Shell() {
           : view.section==="account" && <section className="panel account-panel">
               {data.actor ? <div className="sheet-stack">
                 <h2>{data.actor.name}</h2><p>{roleNames[data.actor.role]}</p>
+                {!data.demo && <p className="subtle">Account ID: <code>{data.actor.id}</code></p>}
+                {!data.demo && data.actor.role === "customer" && <AuthenticatorSetup busy={disabled} />}
                 <div className="account-links">
                   {customer ? <><Link href="/addresses">Delivery addresses</Link><Link href="/orders">Order history and help</Link></> : <Link href="/workbench">Open workspace</Link>}
                   <Link href="/notifications">Notifications</Link><Link href="/install">Install KiranaConnect</Link>
@@ -412,11 +417,48 @@ export function Shell() {
   </div>;
 }
 
+function AuthenticatorSetup({ busy }:{ busy:boolean }) {
+  const [factor,setFactor] = useState<{ factorId:string;secret:string;uri:string }>();
+  const [message,setMessage] = useState("");
+  return <section className="panel">
+    <h3>Secure your account with an authenticator</h3>
+    <p className="subtle">An authenticator is required before an administrator can assign an operator role.</p>
+    {!factor ? <button className="button small outline" disabled={busy} onClick={async () => {
+      try { setMessage("");setFactor(await send("/api/session",{ mode:"mfa-enroll" })); }
+      catch(error) { setMessage(messageOf(error)); }
+    }}>Set up authenticator</button> : <>
+      <p>Enter this setup key in your authenticator app. Keep it private.</p><code className="auth-secret">{factor.secret}</code>
+      <details><summary>Manual setup URI</summary><code className="auth-secret">{factor.uri}</code></details>
+      <form className="form-stack" onSubmit={async event => {
+        event.preventDefault();const values=new FormData(event.currentTarget);
+        try {
+          await send("/api/session",{ mode:"mfa-verify",factorId:factor.factorId,code:String(values.get("code")) });
+          setFactor(undefined);setMessage("Authenticator verified. Your account is ready for a verified operator role.");
+        } catch(error) { setMessage(messageOf(error)); }
+      }}>
+        <label className="field">Six-digit authenticator code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required /></label>
+        <button className="button small" disabled={busy}>Verify authenticator</button>
+      </form>
+    </>}
+    {message && <p role="status" className="subtle">{message}</p>}
+  </section>;
+}
+
+function messageOf(error:unknown) {
+  return error instanceof Error ? error.message : "The request could not be completed.";
+}
+
 function AccountForm({ busy, submit }: { busy:boolean;submit:(event:FormEvent<HTMLFormElement>,register:boolean) => void }) {
   const [register,setRegister] = useState(false);
   return <form className="form-stack" onSubmit={event => submit(event,register)}>
     {register && <label className="field">Full name<input name="name" autoComplete="name" required maxLength={120} /></label>}
-    <label className="field">Email<input name="email" type="email" autoComplete="email" required /></label>
+    {register
+      ? <>
+        <label className="field">Mobile number<input name="phone" type="tel" autoComplete="tel" placeholder="+91 98765 43210" required maxLength={32} /></label>
+        <small>We’ll text a verification code. Use your mobile number and password to sign in.</small>
+        <label className="field">Email address (optional)<input name="email" type="email" autoComplete="email" maxLength={254} /></label>
+      </>
+      : <label className="field">Email or mobile number<input name="identity" type="text" autoComplete="username" required maxLength={254} /></label>}
     <label className="field">{register ? "Password (12 characters or more)" : "Password"}<input name="password" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={register ? 12 : undefined} maxLength={register ? 128 : 200} required /></label>
     {!register && <label className="field">Authenticator code (for support and admin)<input name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" /></label>}
     <button className="button" disabled={busy}>{register ? "Create account" : "Sign in"}</button>

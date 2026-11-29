@@ -111,7 +111,7 @@ export async function fetchCatalogImage(id:string,actor:Actor | null) {
     invariant(asset,404,"Product image not found.");
     const isPublic = !!await tx.one(`SELECT 1 FROM store_products sp JOIN products p ON p.id=sp.product_id
       JOIN stores s ON s.id=sp.store_id JOIN categories c ON c.id=p.category_id
-      WHERE s.is_active AND sp.is_available AND sp.archived_at IS NULL AND p.archived_at IS NULL AND c.archived_at IS NULL
+      WHERE s.is_active AND s.accepting_orders AND sp.is_available AND sp.archived_at IS NULL AND p.archived_at IS NULL AND c.archived_at IS NULL
       AND (sp.image_override_id=$1 OR (sp.image_override_id IS NULL AND
         (p.default_image_id=$1 OR EXISTS (SELECT 1 FROM catalog_product_images i WHERE i.image_id=$1 AND i.product_id=p.id)))
         OR EXISTS (SELECT 1 FROM catalog_product_images i WHERE i.image_id=$1 AND i.store_product_id=sp.id)) LIMIT 1`,[id]);

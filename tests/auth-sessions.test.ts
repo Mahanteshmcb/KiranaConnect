@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 import { activeCredentials, assignedRole, privilegedRole } from "../lib/auth";
 import { appOrigin, credentialsFromProvider, newSessionToken, openData, readEmailFlow,
-  sealData, sealEmailFlow, sessionContext, sessionHash, type ProviderCredentials } from "../lib/auth-credentials";
+  normalizePhone, sealData, sealEmailFlow, sessionContext, sessionHash, type ProviderCredentials } from "../lib/auth-credentials";
 import type { Sql } from "../lib/db";
 
 const ownerId = "ca9ced55-cb1f-425d-a679-5ae167062c3b";
@@ -16,6 +16,13 @@ function configure() {
   process.env.SUPABASE_ANON_KEY = "fixture-anon-key";
   process.env.APP_ORIGIN = "https://shop.example.test";
 }
+
+test("phone normalization accepts Indian national and international formats",() => {
+  assert.equal(normalizePhone("98765 43210"),"+919876543210");
+  assert.equal(normalizePhone("+91 (98765) 43210"),"+919876543210");
+  assert.equal(normalizePhone("+14155552671"),"+14155552671");
+  assert.equal(normalizePhone("12345"),null);
+});
 
 function providerReply(userId:string,refreshToken:string, exp = Math.floor(Date.now()/1000)+3600) {
   const claims = { sub:userId,role:"authenticated",aal:"aal2",exp };

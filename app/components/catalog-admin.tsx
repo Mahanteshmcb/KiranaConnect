@@ -9,7 +9,7 @@ import { Empty, ErrorNote, Timestamp } from "./ui";
 import { catalogUrl, readField, useCatalogQuery } from "./catalog-client";
 import { BulkEditor, CategoryEditor, CategoryStatusEditor, ListingEditor, ProductEditor, ProductStatusEditor, Source } from "./catalog-editors";
 import { BarcodeButton } from "./barcode-scanner";
-import { PhotoEditor } from "./catalog-media-ui";
+import { CatalogPhoto, PhotoEditor } from "./catalog-media-ui";
 import { CatalogSubmissions } from "./catalog-submissions";
 import "./catalog.css";
 
@@ -265,6 +265,9 @@ function ProductTable({ items,mode,disabled,selected,toggleProducts,edit,changeS
           {browse && <td role="cell" className="kc-check-cell"><input type="checkbox" aria-label={`Select ${product.name}`} checked={picked}
             disabled={disabled || (!picked && selected.size >= maxSelection)} onChange={event => toggleProducts([product],event.target.checked)} /></td>}
           <th role="rowheader" scope="row" className="kc-product-title">
+            <CatalogPhoto imageId={(inventory ? listing?.image_ids?.[0] ?? listing?.image_override_id : null)
+              ?? product.image_ids?.[0] ?? product.default_image_id} builtIn={product.image_path}
+              categoryIcon={product.category_icon} name="" className="kc-product-thumbnail" />
             <strong>{product.name}</strong>
             <span>{[product.brand,product.base_unit].filter(Boolean).join(" · ")}{product.barcode && <small className="kc-product-code">{product.barcode}</small>}</span>
           </th>

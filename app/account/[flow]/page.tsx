@@ -11,23 +11,24 @@ const headings = {
   reset: { title:"Choose a new password", description:"Use a unique password of at least 12 characters." },
   resend: { title:"Resend your confirmation email", description:"Enter the email address you used to create your account." },
   confirm: { title:"Confirm your email", description:"Confirm this address to use your KiranaConnect account." },
+  "phone-confirm": { title:"Verify your mobile number", description:"Enter the six-digit code sent to your phone to finish creating your account." },
 };
 
 function validFlow(value:string): value is Flow {
-  return value === "recover" || value === "reset" || value === "confirm" || value === "resend";
+  return value === "recover" || value === "reset" || value === "confirm" || value === "resend" || value === "phone-confirm";
 }
 
 export default async function AccountPage({ params, searchParams }: {
-  params:Promise<{ flow:string }>; searchParams:Promise<{ invalid?:string }>;
+  params:Promise<{ flow:string }>; searchParams:Promise<{ invalid?:string; phone?:string }>;
 }) {
-  const [{ flow }, { invalid }] = await Promise.all([params,searchParams]);
+  const [{ flow }, { invalid,phone }] = await Promise.all([params,searchParams]);
   if (!validFlow(flow) || demoMode()) notFound();
   return <main className="account-screen">
     <div className="account-screen-card">
       <Link href="/" className="account-screen-brand">KiranaConnect</Link>
       <h1>{headings[flow].title}</h1>
       <p className="account-screen-intro">{headings[flow].description}</p>
-      <AccountFlow flow={flow} invalid={invalid === "1"} />
+      <AccountFlow flow={flow} invalid={invalid === "1"} phone={phone} />
     </div>
   </main>;
 }

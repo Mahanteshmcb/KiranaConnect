@@ -205,6 +205,8 @@ summary{cursor:pointer;color:var(--green);font-weight:700;font-size:.91rem}
 .list-catalog{margin-bottom:14px;padding-bottom:9px;border-bottom:1px solid var(--line)}
 .catalog-records{margin-top:13px;padding-top:8px;border-top:1px solid var(--line)}
 .field input[type=file]{width:100%;font-size:.83rem}
+.auth-secret{display:block;margin:6px 0;padding:8px;background:#f4f6f0;border-radius:6px;overflow-wrap:anywhere;user-select:all}
+.order-contact{display:grid;gap:2px}.order-contact p{margin:0}
 
 .store-pagination{display:flex;align-items:center;justify-content:center;gap:14px;margin:24px auto 0;font-size:.94rem}
 .store-pagination>span{min-width:64px;text-align:center;color:var(--muted);font-weight:650}

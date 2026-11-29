@@ -33,6 +33,7 @@ export type CatalogProduct = {
   base_unit: string;
   category_id: string;
   category_name: string;
+  category_icon?: string;
   brand: string | null;
   barcode: string | null;
   mrp_paise: number | null;

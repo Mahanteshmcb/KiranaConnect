@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Sql } from "./db";
 import { deliveryQuote } from "./delivery-pricing";
-import { demoMode } from "./config";
+import { demoMode, paymentMode } from "./config";
 import { orderLabels, type Actor, type Address, type ReorderResult } from "./domain";
 import { AppError, invariant } from "./errors";
 
@@ -32,12 +32,12 @@ function writeCartLine(tx:Sql,cartId:string,productId:string,quantity:number) {
 
 export async function changeCart(tx: Sql, actor: Actor, storeId: string, productId: string, quantity: number) {
   invariant(actor.role === "customer", 403, "This action requires a customer account.");
-  const stock = await tx.one<{ available: number; is_available: boolean; is_active: boolean }>(`
-    SELECT sp.stock_quantity-sp.reserved_quantity AS available,s.is_active,
+  const stock = await tx.one<{ available: number; is_available: boolean; is_active: boolean; accepting_orders:boolean }>(`
+    SELECT sp.stock_quantity-sp.reserved_quantity AS available,s.is_active,s.accepting_orders,
       (sp.is_available AND sp.archived_at IS NULL AND p.archived_at IS NULL AND c.archived_at IS NULL) AS is_available
     FROM store_products sp JOIN stores s ON s.id=sp.store_id JOIN products p ON p.id=sp.product_id
     JOIN categories c ON c.id=p.category_id WHERE sp.id=$1 AND s.id=$2`, [productId, storeId]);
-  invariant(stock && (quantity === 0 || stock.is_active),404,"This item is unavailable.");
+  invariant(stock && (quantity === 0 || stock.is_active && stock.accepting_orders),404,"This item is unavailable.");
   if (quantity > 0) {
     invariant(stock.is_available && stock.available >= quantity, 409, "There is not enough stock for this quantity.", "STOCK_CHANGED");
   }
@@ -55,10 +55,10 @@ export async function changeCart(tx: Sql, actor: Actor, storeId: string, product
 
 export async function reorder(tx:Sql,actor:Actor,orderId:string):Promise<ReorderResult> {
   invariant(actor.role==="customer",403,"This action requires a customer account.");
-  const order = await tx.one<{ store_id:string; slug:string; is_active:boolean }>(`SELECT o.store_id,s.slug,s.is_active
+  const order = await tx.one<{ store_id:string; slug:string; is_active:boolean; accepting_orders:boolean }>(`SELECT o.store_id,s.slug,s.is_active,s.accepting_orders
     FROM orders o JOIN stores s ON s.id=o.store_id WHERE o.id=$1 AND o.customer_id=$2 AND o.status='delivered'`,[orderId,actor.id]);
   invariant(order,404,"A delivered order was not found.");
-  invariant(order.is_active,409,"This store is no longer accepting orders.");
+  invariant(order.is_active && order.accepting_orders,409,"This store is no longer accepting orders.");
   const cartId = await lockCart(tx,actor.id,order.store_id);
   const existing = await tx.rows<{ id:string; quantity:number }>("SELECT store_product_id AS id,quantity FROM cart_items WHERE cart_id=$1",[cartId]);
   const quantities = new Map(existing.map(item=>[item.id,item.quantity]));
@@ -86,8 +86,12 @@ export async function reorder(tx:Sql,actor:Actor,orderId:string):Promise<Reorder
 
 export async function placeOrder(tx: Sql, actor: Actor, quote: Quote) {
   invariant(actor.role === "customer", 403, "This action requires a customer account.");
+  invariant(paymentMode() !== "disabled",503,"Checkout is temporarily paused. No payment has been taken.");
   const address = await tx.one<Address>("SELECT * FROM customer_addresses WHERE id=$1 AND user_id=$2 FOR SHARE", [quote.addressId, actor.id]);
   invariant(address, 404, "Choose a saved delivery address.");
+  const contact = await tx.one<{ phone_number:string | null;email:string | null }>(
+    "SELECT phone_number,email FROM profiles WHERE id=$1",[actor.id]);
+  invariant(contact?.phone_number,400,"Add a mobile number to your account before placing an order.");
   const store = await deliveryQuote(tx,quote.storeId,{ lat:address.latitude,lon:address.longitude },true);
   invariant(store?.in_range, 409, "This address is outside the store’s delivery radius.");
   invariant(demoMode() || store.is_open, 409, "This store is currently closed.");
@@ -117,9 +121,10 @@ export async function placeOrder(tx: Sql, actor: Actor, quote: Quote) {
   }
   invariant(subtotal >= store.minimum, 409, "Your basket is below this store’s minimum order.");
   invariant(Number.isSafeInteger(total) && total > 0 && total <= 100_000_000, 400, "The order total is outside the supported range.");
+  const deliveryContact = { ...address,phone_number:contact.phone_number,email:contact.email };
   const order = await tx.one<{ id: string }>(`INSERT INTO orders(customer_id,store_id,status,subtotal_paise,delivery_fee_paise,total_paise,
     delivery_address_snapshot,reservation_expires_at,delivery_pricing) VALUES($1,$2,'payment_pending',$3,$4,$5,$6,now()+interval '15 minutes',$7) RETURNING id`,
-  [actor.id, quote.storeId, subtotal, store.fee, total, JSON.stringify(address), JSON.stringify({ distance_meters:store.distance_meters,base_fee:store.base_fee,distance_fee:store.distance_fee,handling_fee:store.handling_fee,fee:store.fee })]);
+  [actor.id, quote.storeId, subtotal, store.fee, total, JSON.stringify(deliveryContact), JSON.stringify({ distance_meters:store.distance_meters,base_fee:store.base_fee,distance_fee:store.distance_fee,handling_fee:store.handling_fee,fee:store.fee })]);
   const orderId = order!.id;
   for (const item of stock) {
     const quantity = quantities.get(item.id)!;
@@ -128,7 +133,7 @@ export async function placeOrder(tx: Sql, actor: Actor, quote: Quote) {
       VALUES($1,$2,$3,$4,$5,$6,$7)`, [orderId,item.product_id,item.id,item.name,item.selling_price_paise,quantity,item.barcode]);
   }
   await tx.run("INSERT INTO payments(order_id,gateway,amount_paise,status) VALUES($1,$2,$3,'pending')",
-    [orderId, demoMode() ? "demo" : "razorpay", total]);
+    [orderId, paymentMode() === "demo" ? "demo" : "razorpay", total]);
   await tx.run("DELETE FROM cart_items WHERE cart_id=$1", [cart.id]);
   await orderEvent(tx, orderId, actor.id, "payment_pending");
   return { orderId, total };

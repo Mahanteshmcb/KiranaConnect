@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { constantEqual } from "./auth";
-import { requireEnv } from "./config";
+import { paymentMode, requireEnv } from "./config";
 import { transaction, type Sql } from "./db";
 import { createRefund, orderEvent, settleInventory } from "./checkout";
 import type { Actor } from "./domain";
@@ -81,6 +81,7 @@ export async function startPayment(tx: Sql, actor: Actor, orderId: string) {
   const payment = await byOrder(tx,orderId);
   invariant(payment,409,"This order has no payment record.");
   if (payment.gateway === "demo") return { mode:"demo" as const, amount:payment.amount_paise };
+  invariant(paymentMode() === "razorpay",503,"Online payments are paused. No new payment was started.");
   invariant(!payment.authorization_id,409,"A payment is already authorized. Refresh the order for its next status.","PAYMENT_AUTHORIZED");
   let gatewayOrderId = payment.gateway_order_id;
   if (!gatewayOrderId) {

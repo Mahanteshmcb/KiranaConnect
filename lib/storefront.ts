@@ -62,7 +62,7 @@ export async function readStorefrontProducts(tx:Sql,storeId:string,filters:Store
 export function lookupStorefrontProducts(actor:Actor | null,storeId:string,filters:StorefrontFilters) {
   invariant(!actor || actor.role === "customer",403,"Use the shopping workspace to browse this store.");
   return scopedRead(actor,async tx => {
-    invariant(await tx.one("SELECT 1 FROM stores WHERE id=$1 AND is_active",[storeId]),404,"This store is unavailable.");
+    invariant(await tx.one("SELECT 1 FROM stores WHERE id=$1 AND is_active AND accepting_orders",[storeId]),404,"This store is unavailable.");
     return readStorefrontProducts(tx,storeId,filters);
   });
 }
@@ -80,7 +80,7 @@ export function lookupStorefrontProduct(actor:Actor | null,storeId:string,listin
     const row = await tx.one<Product>(`
       SELECT ${columns} FROM store_products sp JOIN stores s ON s.id=sp.store_id
       JOIN products p ON p.id=sp.product_id JOIN categories c ON c.id=p.category_id
-      WHERE sp.store_id=$1 AND sp.id=$2 AND s.is_active AND ${available}`,[storeId,listingId]);
+      WHERE sp.store_id=$1 AND sp.id=$2 AND s.is_active AND s.accepting_orders AND ${available}`,[storeId,listingId]);
     invariant(row,404,"This product is unavailable at the selected store.");
     return row;
   });

@@ -120,7 +120,10 @@ test("confirmed checkout fulfills end-to-end and scopes delivery snapshots",asyn
   const orderId = await place();
   await pack(orderId);
   assert.equal(await orderView(orderId,secondDriver),undefined);
-  assert.ok((await orderView(orderId,deliverer))?.delivery_address_snapshot.address_line);
+  const deliveryOrder=await orderView(orderId,deliverer);
+  assert.ok(deliveryOrder?.delivery_address_snapshot.address_line);
+  assert.equal(deliveryOrder?.delivery_address_snapshot.phone_number,"+919000000001");
+  assert.equal(deliveryOrder?.delivery_address_snapshot.email,"ananya@example.test");
   await assert.rejects(act(customer,{ kind:"order-state",orderId,next:"cancelled" }),isStatus(409));
   await act(deliverer,{ kind:"delivery",orderId,next:"accepted" });
   await act(deliverer,{ kind:"delivery",orderId,next:"out_for_delivery" });
@@ -189,8 +192,25 @@ test("administrator approves a merchant and records the action",async () => {
   const summary = await readWorkspace(admin);
   const application = summary.documents.find(item => item.verification_status === "pending")!;
   await act(admin,{ kind:"verify-store",documentId:application.id,approve:true,note:"Demo application reviewed" });
+  assert.equal((await readWorkspace(admin)).managedStores?.find(store=>store.id===application.store_id)?.accepting_orders,false);
+  await act(secondMerchant,{ kind:"store-availability",storeId:application.store_id,accepting:true });
   assert.ok((await readWorkspace(null)).stores.some(store => store.id === application.store_id));
   assert.ok((await readWorkspace(admin)).audits.some(entry => entry.action === "merchant.document_review"));
+});
+
+test("only the approved store owner can pause or reopen order acceptance",async () => {
+  await assert.rejects(act(customer,{ kind:"store-availability",storeId:demoStore,accepting:false }),isStatus(403));
+  await act(merchant,{ kind:"store-availability",storeId:demoStore,accepting:false });
+  assert.equal((await readWorkspace(null)).stores.some(store=>store.id===demoStore),false);
+  await act(merchant,{ kind:"store-availability",storeId:demoStore,accepting:true });
+  assert.equal((await readWorkspace(null)).stores.some(store=>store.id===demoStore),true);
+});
+
+test("operator roles can only be provisioned by an admin to a phone-verified customer",async () => {
+  await assert.rejects(act(customer,{ kind:"operator-provision",userId:secondCustomer.id,role:"retailer" }),isStatus(403));
+  await act(admin,{ kind:"operator-provision",userId:secondCustomer.id,role:"retailer" });
+  const role=await transaction(tx=>tx.one("SELECT 1 FROM user_roles WHERE user_id=$1 AND role_name='retailer'",[secondCustomer.id]));
+  assert.ok(role);
 });
 
 test("merchant documents and delivery proof enforce access on upload and download",async () => {

@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Activity, Banknote, ClipboardList, Clock3, FileCheck2, Headphones, LayoutGrid, MapPin, Package, Settings, ShieldCheck, ShoppingBag, Store, Truck } from "lucide-react";
+import { Activity, Banknote, ClipboardList, Clock3, FileCheck2, Headphones, LayoutGrid, Package, Settings, ShieldCheck, ShoppingBag, Store, Truck } from "lucide-react";
 import { money, type Order, type Workspace } from "@/lib/domain";
-import { type Mutate, OrderLines } from "./customer";
+import { type Mutate, OrderContact, OrderLines } from "./customer";
 import { CatalogAdmin, MerchantSetup, StoreCatalog } from "./catalog-admin";
 import { Empty, reference, Status, Timestamp } from "./ui";
 import { SubstitutionPicker } from "./substitution-picker";
@@ -66,7 +66,7 @@ export function Operations({ data, busy, mutate, upload, selectStore }: {
       {data.tickets.length ? <div className="card-grid">{data.tickets.map(ticket => {
         const order = data.orders.find(item => item.id === ticket.order_id);
         return <article className="ops-card" key={ticket.id}><header><div><small>{reference(ticket.order_id)} <Timestamp date={ticket.created_at} /></small><h3>{ticket.subject}</h3></div><Status value={ticket.status} /></header>
-          <p>{ticket.description}</p>{order && <details><summary>Order details</summary><OrderLines order={order} /><p>Total {money(order.total_paise)} · {order.store_name}</p>{order.pickup_verified && <p>Pickup quantities verified</p>}{order.has_proof && <FileLink purpose="proof" id={order.id} />}</details>}
+          <p>{ticket.description}</p>{order && <details><summary>Order details</summary><OrderLines order={order} /><OrderContact order={order} /><p>Total {money(order.total_paise)} · {order.store_name}</p>{order.pickup_verified && <p>Pickup quantities verified</p>}{order.has_proof && <FileLink purpose="proof" id={order.id} />}</details>}
           {ticket.resolution && <p className="substitution">{ticket.resolution}</p>}
           {ticket.status === "open" && <form className="form-stack" onSubmit={event => {
             event.preventDefault();const values = new FormData(event.currentTarget);
@@ -98,6 +98,12 @@ export function Operations({ data, busy, mutate, upload, selectStore }: {
           {document.has_file && <FileLink purpose="merchant" id={document.id} />}
           {document.verification_status === "pending" && <ApprovalForm busy={busy} label="Review merchant" submit={(approve,note) => mutate({ kind:"verify-store",documentId:document.id,approve,note })} />}
         </article>)}</div> : <Empty title="No merchant applications" icon={<FileCheck2 size={27} />} />}</Section>
+        <Section title="Provision a verified account" description="Customers register and verify their phone before an administrator assigns an operator role.">
+          <OperatorProvision busy={busy} mutate={mutate} />
+        </Section>
+        <Section title="Assign a store owner" description="Only a provisioned retailer can own a store.">
+          <StoreOwnerAssignment stores={data.managedStores ?? []} busy={busy} mutate={mutate} />
+        </Section>
         <Section title="Refund approvals">{data.pendingRefunds.length ? <div className="card-grid">{data.pendingRefunds.map(refund => <article className="ops-card" key={refund.id}>
           <header><div><h3>{money(refund.amount_paise)} refund</h3><small>{reference(refund.order_id)}</small></div><Status value="needs_review" /></header>
           <ApprovalForm busy={busy} label="Review refund" submit={(approve,note) => mutate({ kind:"refund-review",refundId:refund.id,approve,note })} />
@@ -155,7 +161,7 @@ function RetailOrder({ order, data, busy, mutate }: { order:Order;data:Workspace
   const item = order.items.find(line => line.id === subItem);
   return <article className="ops-card">
     <header><div><h3>{reference(order.id)}</h3><Timestamp date={order.created_at} /></div><Status value={order.status} /></header>
-    <OrderLines order={order} /><p className="location-line"><MapPin size={15} />{order.delivery_address_snapshot.address_line}</p>
+    <OrderLines order={order} /><OrderContact order={order} />
     <strong>{money(order.total_paise)}</strong>
     {order.status === "placed" && <div className="actions"><button className="button small" disabled={busy} onClick={() => mutate({ kind:"order-state",orderId:order.id,next:"accepted" })}>Accept order</button>
       <button className="quiet-button danger" disabled={busy} onClick={() => mutate({ kind:"order-state",orderId:order.id,next:"rejected" })}>Reject order</button></div>}
@@ -190,7 +196,7 @@ function RetailOrder({ order, data, busy, mutate }: { order:Order;data:Workspace
 
 function DeliveryOrder({ order, busy, mutate, upload }: { order:Order;busy:boolean;mutate:Mutate;upload:Upload }) {
   return <article className="ops-card"><header><div><h3>{reference(order.id)}</h3><p>{order.store_name}</p></div><Status value={order.task_status ?? order.status} /></header>
-    <p className="location-line"><MapPin size={16} />{order.delivery_address_snapshot.address_line}</p><OrderLines order={order} />
+    <OrderContact order={order} /><OrderLines order={order} />
     {order.task_status === "assigned" && <button className="button small" disabled={busy} onClick={() => mutate({ kind:"delivery",orderId:order.id,next:"accepted" })}>Accept assignment</button>}
     {order.task_status === "accepted" && <PickupCheck order={order} busy={busy} mutate={mutate} />}
     {order.task_status === "out_for_delivery" && <><FileForm purpose="proof" id={order.id} upload={upload} busy={busy} />
@@ -214,6 +220,13 @@ function StoreSettings({ data, busy, mutate, upload }: { data:Workspace;busy:boo
       radius:Number(values.get("radius")),minimum:Math.round(Number(values.get("minimum"))*100),fee:Math.round(Number(values.get("fee"))*100),perKm:Math.round(Number(values.get("perKm"))*100),handling:Math.round(Number(values.get("handling"))*100) });
   }
   return <div className="admin-grid settings-grid">
+    <Section title="Storefront availability" description="Pause orders at any time. Administrator verification is separate and cannot be changed here.">
+      {!store.is_active && <p className="subtle">This store needs administrator approval before it can accept orders.</p>}
+      <label className="check"><input type="checkbox" checked={!!store.accepting_orders} disabled={busy || !store.is_active}
+        onChange={event => mutate({ kind:"store-availability",storeId:store.id,accepting:event.target.checked })} />
+        Accept customer orders</label>
+      <p className="subtle">Business hours below control when the store is open each day.</p>
+    </Section>
     <Section title="Store profile and delivery"><form className="form-stack panel-form" onSubmit={saveProfile}>
       <label className="field">Description<textarea name="description" defaultValue={store.description} maxLength={800} /></label>
       <label className="field">Store phone<input name="phone" type="tel" maxLength={30} defaultValue={store.phone_number ?? ""} /></label>
@@ -255,6 +268,29 @@ function StoreSettings({ data, busy, mutate, upload }: { data:Workspace;busy:boo
       </div>
     </Section>
   </div>;
+}
+
+function OperatorProvision({ busy,mutate }:{ busy:boolean;mutate:Mutate }) {
+  return <form className="form-stack panel-form" onSubmit={async event => {
+    event.preventDefault();const form=event.currentTarget;const values=new FormData(form);
+    if(await mutate({ kind:"operator-provision",userId:String(values.get("userId")),role:values.get("role") as "retailer"|"delivery"|"support" })) form.reset();
+  }}>
+    <label className="field">Verified customer account UUID<input name="userId" required minLength={36} maxLength={36} /></label>
+    <label className="field">Role<select name="role"><option value="retailer">Retailer</option><option value="delivery">Delivery</option><option value="support">Support</option></select></label>
+    <button className="button small" disabled={busy}>Assign role</button>
+  </form>;
+}
+
+function StoreOwnerAssignment({ stores,busy,mutate }:{ stores:Workspace["managedStores"];busy:boolean;mutate:Mutate }) {
+  if (!stores?.length) return <Empty title="No stores to assign">Create a store after a verified retailer account is provisioned.</Empty>;
+  return <form className="form-stack panel-form" onSubmit={async event => {
+    event.preventDefault();const values=new FormData(event.currentTarget);
+    await mutate({ kind:"merchant-owner",storeId:String(values.get("storeId")),ownerId:String(values.get("ownerId")) });
+  }}>
+    <label className="field">Store<select name="storeId" required>{stores.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}</select></label>
+    <label className="field">Provisioned retailer UUID<input name="ownerId" required minLength={36} maxLength={36} /></label>
+    <button className="button small" disabled={busy}>Assign store owner</button>
+  </form>;
 }
 
 function FileLink({ purpose,id }: { purpose:"merchant"|"proof";id:string }) {

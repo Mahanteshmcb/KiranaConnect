@@ -1,5 +1,5 @@
 import { scopedRead, type Sql } from "./db";
-import { demoMode } from "./config";
+import { demoMode, paymentMode } from "./config";
 import { demoPoint, findNearbyStores, storeHoursSql } from "./delivery-pricing";
 import { readBasketProducts, readStorefrontProducts } from "./storefront";
 import type { Actor, Address, Audit, BasketSummary, CartStore, Category, Document, Hour, Metrics, Notice, Order, Point, Product, RetailSummary, Staff, Store, Ticket, Workspace } from "./domain";
@@ -7,7 +7,7 @@ import type { Actor, Address, Audit, BasketSummary, CartStore, Category, Documen
 export function readWorkspace(actor: Actor | null, requestedStore?: string, location?:Point, requestedOrder?:string, basket?:string): Promise<Workspace> {
   return scopedRead(actor,async tx => {
     const workspace: Workspace = {
-      actor, demo:demoMode(), paymentMode:demoMode() ? "demo" : "razorpay", stores:[], categories:[], products:[], shopNextCursor:null, basketProducts:[], addresses:[],
+      actor, demo:demoMode(), paymentMode:paymentMode(), stores:[], categories:[], products:[], shopNextCursor:null, basketProducts:[], addresses:[],
       cart:[], baskets:[], orders:[], notices:[], tickets:[], workers:[], tasks:[], documents:[], audits:[], pendingRefunds:[], hours:[], staff:[], canEditInventory:false, paymentIncidents:[],
     };
     const role = actor?.role ?? "customer";
@@ -22,7 +22,7 @@ export function readWorkspace(actor: Actor | null, requestedStore?: string, loca
         workspace.stores = workspace.nearbyStores;
       } else {
         workspace.stores = await tx.rows<Store>(`SELECT s.id,s.name,s.slug,s.locality,s.address_line,s.description,
-          s.owner_id,s.phone_number,$1 OR ${storeHoursSql} AS is_open,d.base_delivery_fee_paise AS fee,
+          s.owner_id,s.phone_number,s.is_active,s.accepting_orders,$1 OR ${storeHoursSql} AS is_open,d.base_delivery_fee_paise AS fee,
           d.min_order_paise AS minimum,d.max_radius_meters AS radius,d.per_km_paise AS per_km,d.handling_fee_paise AS handling_fee
           FROM stores s JOIN store_delivery_settings d ON d.store_id=s.id
           WHERE kirana_store(s.id) ORDER BY s.name,s.id`,[demoMode()]);
@@ -52,6 +52,13 @@ export function readWorkspace(actor: Actor | null, requestedStore?: string, loca
           WHERE sp.store_id=$1 AND sp.archived_at IS NULL AND sp.is_available AND p.archived_at IS NULL AND c.archived_at IS NULL
           ORDER BY p.name,sp.id LIMIT 80`,[workspace.storeId]);
       }
+    }
+    if (role === "admin") {
+      workspace.managedStores = await tx.rows<Store>(`SELECT s.id,s.name,s.slug,s.locality,s.address_line,s.description,
+        s.owner_id,s.phone_number,s.is_active,s.accepting_orders,${storeHoursSql} AS is_open,
+        d.base_delivery_fee_paise AS fee,d.min_order_paise AS minimum,d.max_radius_meters AS radius,
+        d.per_km_paise AS per_km,d.handling_fee_paise AS handling_fee
+        FROM stores s JOIN store_delivery_settings d ON d.store_id=s.id ORDER BY s.name,s.id`);
     }
     if (!actor) return workspace;
     workspace.notices = await tx.rows<Notice>("SELECT id,type,payload,is_read,created_at FROM notifications ORDER BY created_at DESC LIMIT 35");

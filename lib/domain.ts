@@ -27,6 +27,7 @@ export type DeliveryPricing = { distance_meters:number; base_fee:number; distanc
 export type Store = {
   id: string; name: string; slug: string; locality: string; address_line: string; description: string; phone_number?: string;
   is_open: boolean; fee: number; minimum: number; radius: number; owner_id?: string; per_km?:number; handling_fee?:number;
+  is_active?:boolean; accepting_orders?:boolean;
 };
 export type NearbyStore = Store & Point & DeliveryPricing;
 export type CartStore = Pick<Store,"id"|"name"|"slug">;
@@ -49,7 +50,8 @@ export type OrderItem = { id: string; store_product_id: string; product_name_sna
 export type Substitution = { id: string; order_item_id: string; status: string; reason: string; replacement: string | null; unit_price_paise: number | null };
 export type Order = {
   id: string; store_id: string; store_name?: string; status: string; subtotal_paise: number; delivery_fee_paise: number;
-  total_paise: number; delivery_pricing?:DeliveryPricing | null; created_at: string; delivery_address_snapshot: { label: string; address_line: string };
+  total_paise: number; delivery_pricing?:DeliveryPricing | null; created_at: string;
+  delivery_address_snapshot: { label: string; address_line: string; phone_number?:string | null; email?:string | null };
   items: OrderItem[]; substitutions: Substitution[]; history: { status: string; created_at: string; note?: string }[];
   payment_status?: string; task_status?: string; has_proof?: boolean; pickup_verified?:boolean; worker_id?: string; rating?: number;
   refunds?: { amount_paise: number; status: string; reason: string }[];
@@ -67,8 +69,9 @@ export type PaymentIncident = {
   provider_reference:string; amount_paise:number; created_at:string;
 };
 export type Workspace = {
-  actor: Actor | null; demo: boolean; paymentMode: "demo" | "razorpay";
+  actor: Actor | null; demo: boolean; paymentMode: "demo" | "razorpay" | "disabled";
   stores: Store[]; storeId?: string; nearbyStores?:NearbyStore[]; shoppingPoint?:Point; categories: Category[]; products: Product[];
+  managedStores?:Store[];
   shopNextCursor: string | null; basketProducts: Product[]; addresses: Address[]; cart: { store_product_id: string; quantity: number }[]; orders: Order[];
   baskets:BasketSummary[]; cartStore?:CartStore; retailSummary?:RetailSummary;
   notices: Notice[]; tickets: Ticket[]; workers: { id: string; full_name: string }[];

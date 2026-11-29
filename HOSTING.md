@@ -92,5 +92,5 @@ Do not launch customer payments until test and live credentials, webhook signatu
 ## KiranaConnect-specific notes
 
 - This repository's SQL is under `database/` and is applied by `npm run db:migrate`. It does not currently use `supabase/config.toml` and Supabase CLI migrations; do not run the generic `supabase db push` commands above against this app.
-- The current Netlify configuration has a local absolute `build.base` workaround because this workspace is not a Git repository. Do not copy that path into another project. Once this repo is connected to Git, configure a repository-relative base and verify a draft deploy contains the Next.js server function.
+- The Netlify build uses the repository root and the Next.js adapter. Verify a draft deploy contains the Next.js server function before publishing.
 - The current public URL is a staging preview, not approval for live customer data or payments. Complete the launch checks above first.

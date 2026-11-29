@@ -61,7 +61,7 @@ export async function readCatalog(actor: Actor, filters: CatalogQuery): Promise<
     if (cursor) conditions.push(`(lower(p.name),p.id)>(${parameter(cursor[0])},${parameter(cursor[1])}::uuid)`);
 
     const found = await tx.rows<CatalogProduct & { sort_name:string }>(`
-      SELECT p.id,p.name,p.base_unit,p.category_id,c.name AS category_name,p.brand,p.barcode,p.mrp_paise,
+      SELECT p.id,p.name,p.base_unit,p.category_id,c.name AS category_name,c.icon AS category_icon,p.brand,p.barcode,p.mrp_paise,
         p.default_image_id,p.image_path,p.description,p.manufacturer,p.country_of_origin,p.source_name,p.source_record_id,p.source_url,p.source_license,p.archived_at,p.version,
         coalesce((SELECT jsonb_agg(i.image_id ORDER BY i.position) FROM catalog_product_images i WHERE i.product_id=p.id),
           CASE WHEN p.default_image_id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(p.default_image_id) END) AS image_ids,

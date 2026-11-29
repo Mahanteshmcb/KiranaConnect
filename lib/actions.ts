@@ -4,7 +4,7 @@ import type { Actor } from "./domain";
 import { invariant } from "./errors";
 import { appendAudit, changeCart, deduplicate, maxCartLines, placeOrder, reorder } from "./checkout";
 import { adjustStock, assignDelivery, createMerchant, decideSubstitution, openTicket, proposeSubstitution, resolveTicket, reviewDocument, reviewRefund,
-  saveHours, saveStaff, saveStore, transitionOrder, updateDelivery } from "./operations";
+  provisionOperator, reassignMerchant, saveHours, saveStaff, saveStore, setStoreAvailability, transitionOrder, updateDelivery } from "./operations";
 import { listProduct, saveCategory, saveProduct } from "./catalog-mutations";
 import { confirmPayment, startPayment } from "./payments";
 import { changeDeliveryAddress, saveDeliveryAddress } from "./addresses";
@@ -31,6 +31,7 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind:z.literal("store-settings"),storeId:uuid,description:z.string().trim().max(800),phone:z.string().trim().max(30),
     radius:z.number().int().min(100).max(30000),minimum:paise,fee:paise,perKm:paise.max(100000).optional(),handling:paise.max(100000).optional() }),
   z.object({ kind:z.literal("store-hours"),storeId:uuid,day:z.number().int().min(0).max(6),open:time,close:time,closed:z.boolean() }),
+  z.object({ kind:z.literal("store-availability"),storeId:uuid,accepting:z.boolean() }),
   z.object({ kind:z.literal("store-staff"),storeId:uuid,userId:uuid,role:z.enum(["manager","cashier"]),orders:z.boolean(),inventory:z.boolean(),remove:z.boolean() }),
   z.object({ kind:z.literal("assign"),orderId:uuid,workerId:uuid }),
   z.object({ kind:z.literal("delivery"),orderId:uuid,next:z.enum(["accepted","out_for_delivery","delivered","failed"]),note:description.optional(),
@@ -47,6 +48,8 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind:z.literal("refund-review"),refundId:uuid,approve:z.boolean(),note:description }),
   z.object({ kind:z.literal("verify-store"),documentId:uuid,approve:z.boolean(),note:description }),
   z.object({ kind:z.literal("merchant-create"),ownerId:uuid,name:shortText,slug,address:description,locality:shortText,lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180) }),
+  z.object({ kind:z.literal("merchant-owner"),storeId:uuid,ownerId:uuid }),
+  z.object({ kind:z.literal("operator-provision"),userId:uuid,role:z.enum(["retailer","delivery","support"]) }),
   z.object({ kind:z.literal("category-save"),name:shortText,slug }),
   z.object({ kind:z.literal("product-save"),categoryId:uuid,name:shortText,unit:z.string().trim().min(1).max(40),mrp:paise,barcode:z.string().trim().min(1).max(60) }),
   z.object({ kind:z.literal("product-list"),storeId:uuid,productId:uuid,quantity:z.number().int().min(0).max(1_000_000),price:paise,note:description }),
@@ -67,6 +70,7 @@ export function executeAction(actor: Actor, input: Action, key: string) {
       case "stock": return adjustStock(tx,actor,input);
       case "store-settings": return saveStore(tx,actor,input);
       case "store-hours": return saveHours(tx,actor,input);
+      case "store-availability": return setStoreAvailability(tx,actor,input);
       case "store-staff": return saveStaff(tx,actor,input);
       case "assign": return assignDelivery(tx,actor,input.orderId,input.workerId);
       case "delivery": return updateDelivery(tx,actor,input.orderId,input.next,input.note,input.pickupScans,input.pickupCounts);
@@ -88,6 +92,8 @@ export function executeAction(actor: Actor, input: Action, key: string) {
       case "refund-review": return reviewRefund(tx,actor,input.refundId,input.approve,input.note);
       case "verify-store": return reviewDocument(tx,actor,input.documentId,input.approve,input.note);
       case "merchant-create": return createMerchant(tx,actor,input);
+      case "merchant-owner": return reassignMerchant(tx,actor,input.storeId,input.ownerId);
+      case "operator-provision": return provisionOperator(tx,actor,input.userId,input.role);
       case "category-save": return saveCategory(tx,actor,input);
       case "product-save": return saveProduct(tx,actor,input);
       case "product-list": return listProduct(tx,actor,input);

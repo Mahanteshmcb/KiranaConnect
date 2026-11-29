@@ -72,6 +72,17 @@ export async function saveHours(tx: Sql, actor: Actor, input: { storeId: string;
   return { saved:true };
 }
 
+export async function setStoreAvailability(tx:Sql, actor:Actor, input:{ storeId:string; accepting:boolean }) {
+  invariant(actor.role === "retailer",403,"This action requires retailer access.");
+  const store = await tx.one<{ is_active:boolean }>("SELECT is_active FROM stores WHERE id=$1 AND owner_id=$2 FOR UPDATE",
+    [input.storeId,actor.id]);
+  invariant(store,403,"Only the store owner can change storefront availability.");
+  invariant(!input.accepting || store.is_active,409,"An administrator must approve this store before it can accept orders.");
+  await tx.run("UPDATE stores SET accepting_orders=$2 WHERE id=$1",[input.storeId,input.accepting]);
+  await appendAudit(tx,actor,input.accepting ? "store.accept_orders" : "store.pause_orders",input.storeId);
+  return { accepting:input.accepting };
+}
+
 export async function saveStaff(tx: Sql, actor: Actor, input: { storeId: string; userId: string; role: string; orders: boolean; inventory: boolean; remove: boolean }) {
   await requireStore(tx,actor,input.storeId);
   const account = await tx.one("SELECT 1 FROM user_roles WHERE user_id=$1 AND role_name='retailer'",[input.userId]);
@@ -253,17 +264,40 @@ export async function reviewDocument(tx: Sql, actor: Actor, id: string, approve:
   const doc = await tx.one(`UPDATE store_verification_documents SET verification_status=$2 WHERE id=$1 AND verification_status='pending' RETURNING id`,
     [id,approve ? "approved" : "rejected"]);
   invariant(doc,404,"Verification record is no longer pending.");
-  await tx.run(`UPDATE stores SET is_active=NOT EXISTS(SELECT 1 FROM store_verification_documents
+  const store = await tx.one<{ is_active:boolean }>(`UPDATE stores SET is_active=NOT EXISTS(SELECT 1 FROM store_verification_documents
     WHERE store_id=$1 AND verification_status<>'approved' AND id IN (
       SELECT DISTINCT ON (lower(document_type)) id FROM store_verification_documents WHERE store_id=$1
-      ORDER BY lower(document_type),created_at DESC,id DESC)) WHERE id=$1`,[target.store_id]);
+      ORDER BY lower(document_type),created_at DESC,id DESC)) WHERE id=$1 RETURNING is_active`,[target.store_id]);
+  if (!store?.is_active) await tx.run("UPDATE stores SET accepting_orders=false WHERE id=$1",[target.store_id]);
   await appendAudit(tx,actor,"merchant.document_review",id,{ approved:approve,note,storeId:target.store_id });
   return { approved:approve };
 }
 
+export async function provisionOperator(tx:Sql, actor:Actor, userId:string, role:"retailer"|"delivery"|"support") {
+  invariant(actor.role === "admin",403,"This action requires administrator access.");
+  await tx.run("SELECT public.kc_provision_operator($1,$2,$3)",[actor.id,userId,role]);
+  await appendAudit(tx,actor,"operator.provision",userId,{ role });
+  return { userId,role };
+}
+
+async function verifiedRetailer(tx:Sql,userId:string) {
+  return tx.one(`SELECT 1 FROM profiles p JOIN user_roles r ON r.user_id=p.id
+    WHERE p.id=$1 AND p.phone_number IS NOT NULL AND r.role_name='retailer'`,[userId]);
+}
+
+export async function reassignMerchant(tx:Sql, actor:Actor, storeId:string, ownerId:string) {
+  invariant(actor.role === "admin",403,"This action requires administrator access.");
+  invariant(await verifiedRetailer(tx,ownerId),
+    404,"A provisioned retailer account is required.");
+  const store = await tx.one<{ owner_id:string }>("UPDATE stores SET owner_id=$2 WHERE id=$1 RETURNING owner_id",[storeId,ownerId]);
+  invariant(store,404,"Store not found.");
+  await appendAudit(tx,actor,"merchant.owner_assigned",storeId,{ ownerId });
+  return { storeId,ownerId };
+}
+
 export async function createMerchant(tx:Sql, actor:Actor, input:{ ownerId:string;name:string;slug:string;address:string;locality:string;lat:number;lon:number }) {
   invariant(actor.role === "admin",403,"This action requires administrator access.");
-  invariant(await tx.one("SELECT 1 FROM user_roles WHERE user_id=$1 AND role_name='retailer'",[input.ownerId]),
+  invariant(await verifiedRetailer(tx,input.ownerId),
     404,"Provision a retailer account before creating its store.");
   const store = await tx.one<{ id:string }>(`INSERT INTO stores(owner_id,name,slug,address_line,locality,latitude,longitude)
     VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(slug) DO NOTHING RETURNING id`,

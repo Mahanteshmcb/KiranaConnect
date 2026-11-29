@@ -8,6 +8,10 @@ INSERT INTO profiles (id,full_name,email) VALUES
 ('10000000-0000-4000-8000-000000000007','Rohan Jain','rohan@example.test'),
 ('10000000-0000-4000-8000-000000000008','Neha Das','neha@example.test'),
 ('10000000-0000-4000-8000-000000000009','Vikram Sethi','vikram@example.test');
+UPDATE profiles SET phone_number=CASE right(id::text,1)
+  WHEN '1' THEN '+919000000001' WHEN '2' THEN '+919000000002' WHEN '3' THEN '+919000000003'
+  WHEN '4' THEN '+919000000004' WHEN '5' THEN '+919000000005' WHEN '6' THEN '+919000000006'
+  WHEN '7' THEN '+919000000007' WHEN '8' THEN '+919000000008' ELSE '+919000000009' END;
 INSERT INTO user_roles (user_id,role_name)
 SELECT id, (ARRAY['customer','retailer','delivery','support','admin','retailer','customer','retailer','delivery'])[right(id::text,1)::int]
 FROM profiles;

@@ -455,6 +455,15 @@
   align-items: center;
   gap: 6px;
 }
+.kc-product-title .kc-product-thumbnail {
+  float: left;
+  width: 44px;
+  height: 44px;
+  margin-inline-end: 10px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
 .kc-photo-gallery {
   display: grid;
   gap: 10px;

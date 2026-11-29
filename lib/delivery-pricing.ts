@@ -24,7 +24,7 @@ export async function deliveryQuote(tx:Sql,storeId:string,point:Point,lock=false
       ($4 OR ${storeHoursSql}) AS is_open,d.min_order_paise AS minimum
     FROM stores s JOIN store_delivery_settings d ON d.store_id=s.id
     CROSS JOIN LATERAL (SELECT ceil(kc_distance(s,$2,$3))::int AS metres) dst
-    WHERE s.id=$1 AND s.is_active ${lock ? "FOR SHARE OF s,d" : ""}`,[storeId,point.lat,point.lon,demoMode()]);
+    WHERE s.id=$1 AND s.is_active AND s.accepting_orders ${lock ? "FOR SHARE OF s,d" : ""}`,[storeId,point.lat,point.lon,demoMode()]);
 }
 
 export function quoteSavedAddress(actor:Actor,storeId:string,addressId:string) {
@@ -47,6 +47,6 @@ export function findNearbyStores(tx:Sql,point:Point) {
       dst.metres AS distance_meters
     FROM stores s JOIN store_delivery_settings d ON d.store_id=s.id
     CROSS JOIN LATERAL (SELECT ceil(kc_distance(s,$1,$2))::int AS metres) dst
-    WHERE s.is_active AND kirana_in_range(s,$1,$2,d.max_radius_meters)
+    WHERE s.is_active AND s.accepting_orders AND kirana_in_range(s,$1,$2,d.max_radius_meters)
     ORDER BY dst.metres,s.id LIMIT 12`,[point.lat,point.lon,demoMode()]);
 }

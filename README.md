@@ -8,10 +8,10 @@ Use Node.js 22 or newer.
 
 ```sh
 npm ci
-npm run dev
+npm run dev:demo
 ```
 
-Open http://localhost:3000. The local pilot starts with two active Koramangala stores, distinct sample assortments, and an address. Green Basket focuses on fresh produce and daily staples; Sri Balaji adds snacks, beverages and home-care products. The global catalog also loads the bundled India-market reference data automatically on first start. No signup or payment keys are needed. When running a local production build, set `DEMO_MODE=1` explicitly before starting it.
+Open http://127.0.0.1:3000. The demo command works alongside a hosted database configuration in `.env.local` and binds to the loopback interface. Use `npm run dev` to run with the configured hosted database. The local pilot starts with two active Koramangala stores, distinct sample assortments, and an address. Green Basket focuses on fresh produce and daily staples; Sri Balaji adds snacks, beverages and home-care products. The global catalog also loads the bundled India-market reference data automatically on first start. No signup or payment keys are needed. When running a local production build, set `DEMO_MODE=1` explicitly before starting it.
 
 1. Add groceries to the basket and select **Place demo order**. Demo checkout does not charge money.
 2. Open **Demo · Customer** and choose **Retailer**. Accept the order, mark it packed and assign it to Arjun Patil.
@@ -81,22 +81,6 @@ The benchmark launches independent checkouts for one shared stock item, with one
 
 On the local PostgreSQL 16 and PostGIS 3.5 test instance, the 50-session run completed 49 reservations and the 200-session run completed 199. Each rejected the single excess checkout. The measured p95 values on v0.2.0 were 573 ms and 2,430 ms respectively. Both runs used the restricted application login.
 
-## Recover after losing the local folder
-
-The private GitHub repository contains the application source, migrations, and `.env.example`. The real `.env.local` is intentionally ignored by Git. Deleting the local folder will not delete the GitHub repository, hosted Netlify site, Supabase project, or hosted database. It will delete any credentials that existed only in that local file.
-
-Keep local-only credentials and MFA recovery codes in an approved password manager or encrypted vault, not in GitHub, email, screenshots, or this repository. Netlify environment variables remain in the site's settings, but secret values may be masked; if a value was not backed up, rotate it at its provider and update Netlify rather than trying to recover it from source.
-
-To restore a development copy:
-
-```sh
-git clone https://github.com/Mahanteshmcb/KiranaConnect.git
-cd KiranaConnect
-npm ci
-```
-
-On Windows PowerShell, create a local sample environment with `Copy-Item .env.example .env.local`; on macOS/Linux, use `cp .env.example .env.local`. Keep demo mode enabled for local demo use. Add only the local values needed for development from the password manager. Re-authenticate the CLIs with `npx netlify login` and `npx supabase login`, then relink the site/project if needed. If a database password or API secret was lost, rotate it in Supabase or its provider and update the corresponding Netlify environment variable. Never commit the recreated `.env.local`.
-
 ## Prepare staging and production
 
 Use the [website completion plan](docs/website-completion-plan.md) for release acceptance criteria and the sequence for staging and pilot launch.
@@ -109,16 +93,11 @@ Set `KIRANA_ENVIRONMENT=staging`, `DEMO_MODE=0` and an HTTPS `APP_ORIGIN` for ho
 
 ### Provision an operator
 
-Use a trusted provisioning session linked to the correct Supabase project. Use the Auth user's UUID and choose `admin`, `support`, `retailer` or `delivery`.
+Customers register and verify a phone number before an administrator assigns an operator role. The authenticated Platform admin workspace can provision retailer, delivery, or support access and assign an approved store to a provisioned retailer. New users should enroll a TOTP authenticator on their Account page before privileged access is granted.
 
-```sql
-INSERT INTO profiles (id, full_name) VALUES ('<auth-user-uuid>', '<full name>')
-ON CONFLICT (id) DO NOTHING;
-INSERT INTO user_roles (user_id, role_name) VALUES ('<auth-user-uuid>', '<role>')
-ON CONFLICT (user_id, role_name) DO NOTHING;
-```
+The first administrator must be granted by a trusted database operator after confirming the owner's phone-verified Supabase Auth UUID and MFA enrollment. Do not use public signup, hard-coded credentials, or an unaudited SQL snippet to create an administrator. The owner uploads a verification document, the administrator approves the review, and the retailer chooses when the approved storefront accepts orders and lists items from the global catalog.
 
-The administrator creates an inactive store for its retailer account. The owner uploads a verification document, the administrator approves the review, and the retailer lists items from the global catalog. The initial pilot cohort and service zone should use real merchant agreements and verified shop coordinates.
+Hosted `PAYMENT_MODE` defaults to `disabled`; keep it disabled until payment settings and test transactions are reviewed. `demo` is no-charge, and `razorpay` must be explicitly configured for a payment test.
 
 ## What remains before a real pilot
 

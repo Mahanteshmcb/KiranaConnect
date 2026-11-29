@@ -21,6 +21,14 @@ export function appOrigin() {
   return url.origin;
 }
 
+export function normalizePhone(value: string) {
+  const compact = value.trim().replace(/[\s()-]/g, "");
+  const indiaNational = compact.match(/^(?:0)?([6-9]\d{9})$/);
+  if (indiaNational) return `+91${indiaNational[1]}`;
+  if (/^\+91[6-9]\d{9}$/.test(compact)) return compact;
+  return /^\+[1-9]\d{7,14}$/.test(compact) ? compact : null;
+}
+
 function encryptionKey() {
   const value = requireEnv("AUTH_SESSION_KEY");
   if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("AUTH_SESSION_KEY must encode 32 random bytes as base64url.");

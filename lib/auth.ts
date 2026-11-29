@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { User } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { appOrigin, credentialsFromProvider, flowCookie, flowLifetime, newSessionToken, openData,
-  readEmailFlow, sealData, sealEmailFlow, sessionContext, sessionCookie, sessionHash, type EmailFlow,
+  normalizePhone, readEmailFlow, sealData, sealEmailFlow, sessionContext, sessionCookie, sessionHash, type EmailFlow,
   type ProviderCredentials } from "./auth-credentials";
 import { authUnavailable, isProviderUnavailable, revokeProviderAccess, rotateProviderCredentials, serverAuth } from "./auth-provider";
 import { demoMode } from "./config";
@@ -49,13 +49,19 @@ async function readRole(tx:Sql, userId:string) {
 
 async function createProfile(tx:Sql, user:User) {
   const preferredName = typeof user.user_metadata?.full_name === "string" ? user.user_metadata.full_name.trim() : "";
-  const name = (preferredName || user.email?.split("@")[0] || "Customer").slice(0,120);
+  const contactEmail = user.email ?? (typeof user.user_metadata?.contact_email === "string" ? user.user_metadata.contact_email : null);
+  const phone = user.phone ? normalizePhone(user.phone) : null;
+  const name = (preferredName || user.email?.split("@")[0] || phone || "Customer").slice(0,120);
   // Only a newly created profile receives a default role. Provisioned profiles retain their assignments.
   await tx.run(`WITH created AS (
-      INSERT INTO profiles(id,full_name,email) VALUES($1,$2,$3)
+      INSERT INTO profiles(id,full_name,email,phone_number) VALUES($1,$2,$3,$4)
       ON CONFLICT DO NOTHING RETURNING id
     ) INSERT INTO user_roles(user_id,role_name)
-      SELECT id,'customer' FROM created ON CONFLICT DO NOTHING`, [user.id,name,user.email]);
+      SELECT id,'customer' FROM created ON CONFLICT DO NOTHING`, [user.id,name,contactEmail,phone]);
+  if (contactEmail || phone) {
+    await tx.run(`UPDATE profiles SET email=coalesce(email,$2),phone_number=coalesce(phone_number,$3) WHERE id=$1`,
+      [user.id,contactEmail,phone]);
+  }
 }
 
 async function findSession(tx:Sql, hash:string, lock = false) {
@@ -142,10 +148,15 @@ async function persistSession(user:User, providerSession:unknown) {
   jar.set(sessionCookie,token,{ ...cookieOptions,maxAge:duration });
 }
 
-export async function signIn(email: string, password: string, otp?: string) {
+export async function signIn(identity: string, password: string, otp?: string) {
   invariant(!demoMode(), 400, "Choose a demo workspace to sign in.");
   const client = serverAuth();
-  const result = await client.auth.signInWithPassword({ email, password });
+  const isEmail = identity.includes("@");
+  const phone = isEmail ? null : normalizePhone(identity);
+  invariant(isEmail || phone,400,"Enter a valid email address or mobile number.");
+  const result = await client.auth.signInWithPassword(isEmail
+    ? { email:identity.trim().toLowerCase(),password }
+    : { phone:phone!,password });
   if (isProviderUnavailable(result.error)) throw authUnavailable();
   invariant(result.data.session && result.data.user, 401, "Check your email and password.");
   const user = result.data.user;
@@ -165,16 +176,77 @@ export async function signIn(email: string, password: string, otp?: string) {
   await persistSession(user,result.data.session);
 }
 
-export async function signUp(email: string, password: string, name: string) {
+export async function signUp(phone: string, email: string | undefined, password: string, name: string) {
   invariant(!demoMode(), 400, "Choose a demo workspace to sign in.");
-  const { data,error } = await serverAuth().auth.signUp({ email,password,options:{
-    data:{ full_name:name },
-    emailRedirectTo:new URL("/api/session/verify",appOrigin()).toString(),
+  const normalizedPhone = normalizePhone(phone);
+  invariant(normalizedPhone,400,"Enter a valid mobile number.");
+  const { data,error } = await serverAuth().auth.signUp({ phone:normalizedPhone,password,options:{
+    data:{ full_name:name,contact_email:email?.trim().toLowerCase() || null },
   } });
   if (isProviderUnavailable(error)) throw authUnavailable();
-  invariant(!error, 400, "The account could not be created. Check the email and password requirements.");
-  if (data.session && data.user) await persistSession(data.user,data.session);
-  return { confirmationRequired:!data.session };
+  invariant(!error, 400, "The account could not be created. Check the mobile number and password requirements.");
+  invariant(data.user,400,"The account could not be created. Check the mobile number and try again.");
+  if (data.session) {
+    invariant(data.user.phone_confirmed_at,503,"Phone confirmation is disabled. Enable SMS confirmation in Supabase Auth and try again.");
+    await persistSession(data.user,data.session);
+  }
+  return { confirmationRequired:!data.session,phone:normalizedPhone };
+}
+
+export async function confirmPhone(phone:string, token:string) {
+  invariant(!demoMode(),404,"Phone verification is unavailable in the demo.");
+  const normalizedPhone = normalizePhone(phone);
+  invariant(normalizedPhone,400,"Enter a valid mobile number.");
+  const client = serverAuth();
+  const verified = await client.auth.verifyOtp({ phone:normalizedPhone,token,type:"sms" });
+  if (isProviderUnavailable(verified.error)) throw authUnavailable();
+  invariant(verified.data.user && verified.data.session,400,"That code is invalid or expired. Request a new code and try again.");
+  await persistSession(verified.data.user,verified.data.session);
+}
+
+async function authenticatedProviderClient() {
+  const jar = await cookies();
+  const hash = sessionHash(jar.get(sessionCookie)?.value);
+  invariant(hash,401,"Sign in before managing an authenticator.");
+  const active = await transaction(tx => activeCredentials(tx,hash));
+  invariant(active,401,"Your session has expired. Sign in again.");
+  const client = serverAuth();
+  const result = await client.auth.setSession({
+    access_token:active.credentials.accessToken,refresh_token:active.credentials.refreshToken,
+  });
+  if (isProviderUnavailable(result.error)) throw authUnavailable();
+  invariant(result.data.user && result.data.session,401,"Sign in again before managing an authenticator.");
+  return { client,user:result.data.user,session:result.data.session };
+}
+
+export async function beginAuthenticatorSetup() {
+  invariant(!demoMode(),400,"Authenticator setup is unavailable in the demo.");
+  const { client } = await authenticatedProviderClient();
+  const result = await client.auth.mfa.enroll({ factorType:"totp",friendlyName:"KiranaConnect authenticator" });
+  if (isProviderUnavailable(result.error)) throw authUnavailable();
+  invariant(!result.error && result.data.id && result.data.totp?.secret && result.data.totp.uri,400,
+    "An authenticator could not be enrolled. Check the identity provider’s MFA configuration.");
+  return { factorId:result.data.id,secret:result.data.totp.secret,uri:result.data.totp.uri };
+}
+
+export async function verifyAuthenticator(factorId:string,code:string) {
+  invariant(!demoMode(),400,"Authenticator setup is unavailable in the demo.");
+  const { client } = await authenticatedProviderClient();
+  const challenge = await client.auth.mfa.challenge({ factorId });
+  if (isProviderUnavailable(challenge.error)) throw authUnavailable();
+  invariant(!challenge.error && challenge.data.id,400,"The authenticator setup expired. Start again.");
+  const verified = await client.auth.mfa.verify({ factorId,challengeId:challenge.data.id,code });
+  if (isProviderUnavailable(verified.error)) throw authUnavailable();
+  invariant(!verified.error && verified.data.user && verified.data,400,"That authenticator code is invalid. Try the current code.");
+  await persistSession(verified.data.user,verified.data);
+}
+
+export async function resendPhoneConfirmation(phone:string) {
+  invariant(!demoMode(),400,"Phone confirmation is unavailable in the demo.");
+  const normalizedPhone = normalizePhone(phone);
+  invariant(normalizedPhone,400,"Enter a valid mobile number.");
+  const { error } = await serverAuth().auth.resend({ type:"sms",phone:normalizedPhone });
+  if (isProviderUnavailable(error)) throw authUnavailable();
 }
 
 export async function signOut() {

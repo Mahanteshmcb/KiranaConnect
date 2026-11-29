@@ -10,6 +10,7 @@ import { handleWebhook, runJobs } from "../lib/payments";
 process.env.DEMO_MODE = "1";
 process.env.DEMO_DATABASE = ":memory:";
 process.env.DEMO_CATALOG = "0";
+process.env.PAYMENT_MODE = "razorpay";
 delete process.env.DATABASE_URL;
 delete process.env.DATABASE_MIGRATION_URL;
 process.env.RAZORPAY_KEY_ID = "test_key";
