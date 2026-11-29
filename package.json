@@ -1,0 +1,49 @@
+{
+  "name": "kiranaconnect",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "next build --webpack",
+    "start": "next start --hostname 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
+    "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
+    "ops:reconcile": "node --env-file-if-exists=.env.local scripts/reconcile.mjs",
+    "test:load": "tsx scripts/load.ts",
+    "test:http": "node scripts/smoke-http.mjs",
+    "catalog:validate": "node scripts/catalog-import.mjs --dry-run",
+    "catalog:import": "node --env-file-if-exists=.env.local scripts/catalog-import.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@fontsource-variable/dm-sans": "^5.3.0",
+    "@fontsource/playfair-display": "^5.3.0",
+    "@supabase/supabase-js": "^2.119.2",
+    "@zxing/browser": "^0.2.1",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^1.83.0",
+    "next": "^16.4.6",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@netlify/plugin-nextjs": "^5.16.9",
+    "@types/leaflet": "^1.9.23",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "netlify-cli": "^27.20.1",
+    "supabase": "^3.4.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

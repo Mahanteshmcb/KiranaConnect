@@ -1,0 +1,72 @@
+name: KiranaConnect checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgis/postgis:16-3.5-alpine
+        env:
+          POSTGRES_DB: kc_load_ci
+          POSTGRES_PASSWORD: ci-fixture-only
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d kc_load_ci"
+          --health-interval 3s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: node --test ops/production-preflight.test.mjs
+      - run: npm audit --omit=dev --audit-level=high
+      - run: node scripts/catalog-import.mjs --dry-run
+      - name: Apply migrations and catalog twice to check repeatability
+        env:
+          DATABASE_URL: postgres://postgres:ci-fixture-only@localhost:5432/kc_load_ci
+        run: |
+          npm run db:migrate
+          npm run db:migrate
+          node scripts/catalog-import.mjs
+          node scripts/catalog-import.mjs
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ops/ci-service-role.sql
+      - name: Check app service privileges and checkout contention
+        env:
+          DATABASE_URL: postgres://kirana_web_ci:ci-kirana-app-only@localhost:5432/kc_load_ci
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ops/ci-check-service-role.sql
+          npm run test:load -- 50
+          npm run test:load -- 200
+      - name: Build production image
+        run: docker build --tag kirana-release:ci .
+      - name: Run built image and verify HTTP workflows
+        run: |
+          if docker run --rm kirana-release:ci; then
+            echo "The hosted entrypoint accepted missing configuration." >&2
+            exit 1
+          fi
+          docker run --detach --name kirana-release-ci --publish 127.0.0.1:3000:3000 \
+            --entrypoint /app/node_modules/.bin/next \
+            --env DEMO_MODE=1 --env DEMO_DATABASE=:memory: \
+            --env DEMO_UPLOAD_DIRECTORY=/tmp/kirana-release-proof \
+            kirana-release:ci start --hostname 0.0.0.0
+          trap 'docker logs kirana-release-ci; docker rm --force kirana-release-ci' EXIT
+          curl --fail --silent --show-error --retry 30 --retry-all-errors \
+            --retry-delay 2 --max-time 10 --retry-max-time 100 http://127.0.0.1:3000/api/ready
+          SMOKE_ORIGIN=http://127.0.0.1:3000 npm run test:http

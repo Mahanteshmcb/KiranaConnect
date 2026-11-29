@@ -1,0 +1,15 @@
+.git
+.github
+.next
+.demo
+node_modules
+coverage
+out
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*.log
+*.dump
+*.bak
+*.zip

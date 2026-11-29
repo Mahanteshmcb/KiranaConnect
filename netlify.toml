@@ -1,0 +1,7 @@
+[build]
+base = "C:/Users/Mahantesh/DevelopmentProjects/KiranaConnect"
+command = "npm run build"
+publish = ".netlify/next"
+
+[build.environment]
+KIRANA_NETLIFY_BUILD_DIR = ".netlify/next"

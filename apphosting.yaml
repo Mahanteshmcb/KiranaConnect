@@ -1,0 +1,41 @@
+env:
+  - variable: KIRANA_ENVIRONMENT
+    value: production
+  - variable: DEMO_MODE
+    value: "0"
+  - variable: APP_ORIGIN
+    value: https://kiranaconnect.web.app
+  - variable: SUPABASE_PRIVATE_BUCKET
+    value: kirana-private
+  - variable: DATABASE_URL
+    secret: DATABASE_URL
+    availability:
+      - RUNTIME
+  - variable: SUPABASE_URL
+    secret: SUPABASE_URL
+    availability:
+      - RUNTIME
+  - variable: SUPABASE_STORAGE_KEY
+    secret: SUPABASE_STORAGE_KEY
+    availability:
+      - RUNTIME
+  - variable: AUTH_SESSION_KEY
+    secret: AUTH_SESSION_KEY
+    availability:
+      - RUNTIME
+  - variable: RAZORPAY_KEY_ID
+    secret: RAZORPAY_KEY_ID
+    availability:
+      - RUNTIME
+  - variable: RAZORPAY_KEY_SECRET
+    secret: RAZORPAY_KEY_SECRET
+    availability:
+      - RUNTIME
+  - variable: RAZORPAY_WEBHOOK_SECRET
+    secret: RAZORPAY_WEBHOOK_SECRET
+    availability:
+      - RUNTIME
+  - variable: CRON_SECRET
+    secret: CRON_SECRET
+    availability:
+      - RUNTIME

@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Framework and deployment output
+.next/
+.netlify/
+.vercel/
+out/
+dist/
+build/
+.turbo/
+.parcel-cache/
+
+# Local environment and credentials
+.env*
+!.env.example
+!.env.sample
+*.pem
+
+# Supabase local state; keep migrations and config tracked
+supabase/.branches/
+supabase/.temp/
+
+# Test/build output
+*.tsbuildinfo
+coverage/
+.nyc_output/
+.demo/
+
+# Logs and operating-system files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+Desktop.ini

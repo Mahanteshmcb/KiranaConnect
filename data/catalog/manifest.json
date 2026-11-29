@@ -1,0 +1,146 @@
+{
+  "formatVersion": 1,
+  "catalog": "india-products.jsonl.gz",
+  "catalogSha256": "3457e19ddf1644c9d814e380a3b5ff58e64fd87744a21409a9524833e1574f8d",
+  "jsonlSha256": "e049dfda46cc293e3e7992ce718d87f5d1ec779bde772506c83ac4e501485476",
+  "source": {
+    "name": "Open Food Facts",
+    "recordBaseUrl": "https://world.openfoodfacts.org/product/",
+    "license": "ODbL-1.0",
+    "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+    "contentsLicense": "DbCL-1.0",
+    "dataset": "PackSense/packsense-india",
+    "revision": "78b27c016af681e589795988da447ca37ac5ea75",
+    "csvUrl": "https://huggingface.co/datasets/PackSense/packsense-india/resolve/78b27c016af681e589795988da447ca37ac5ea75/india_products.csv",
+    "csvSha256": "9007b7a48fe9bc129e6a90a6fc7dfb4dfdcb6a72f53b3a3aabc74eda0d5d1951",
+    "snapshotAt": "2026-11-03T10:30:30Z"
+  },
+  "inputRows": 25209,
+  "acceptedRows": 12147,
+  "excludedRows": {
+    "excluded_product_type": 776,
+    "invalid_gtin": 773,
+    "missing_or_unsuitable_name": 3088,
+    "not_confirmed_in_source": 40,
+    "open_source_error": 759,
+    "unclassified": 7626
+  },
+  "classificationCounts": {
+    "name_classification": 3931,
+    "source_taxonomy": 8216
+  },
+  "metadataCounts": {
+    "withBrand": 10438,
+    "withPackQuantity": 6453
+  },
+  "categories": [
+    {
+      "slug": "bakery",
+      "name": "Bakery & Biscuits",
+      "icon": "wheat",
+      "rows": 1742
+    },
+    {
+      "slug": "beverages",
+      "name": "Beverages",
+      "icon": "coffee",
+      "rows": 783
+    },
+    {
+      "slug": "breakfast",
+      "name": "Breakfast Cereals",
+      "icon": "wheat",
+      "rows": 341
+    },
+    {
+      "slug": "condiments",
+      "name": "Sauces & Condiments",
+      "icon": "package",
+      "rows": 1218
+    },
+    {
+      "slug": "dairy",
+      "name": "Dairy & Eggs",
+      "icon": "milk",
+      "rows": 1031
+    },
+    {
+      "slug": "fish-meat",
+      "name": "Packaged Meat & Seafood",
+      "icon": "package",
+      "rows": 25
+    },
+    {
+      "slug": "fruits",
+      "name": "Fruits",
+      "icon": "apple",
+      "rows": 115
+    },
+    {
+      "slug": "grains",
+      "name": "Rice & Grains",
+      "icon": "wheat",
+      "rows": 1171
+    },
+    {
+      "slug": "nuts",
+      "name": "Nuts & Dried Fruit",
+      "icon": "bean",
+      "rows": 663
+    },
+    {
+      "slug": "oils",
+      "name": "Cooking Oils & Ghee",
+      "icon": "package",
+      "rows": 476
+    },
+    {
+      "slug": "pantry",
+      "name": "Pantry",
+      "icon": "package",
+      "rows": 240
+    },
+    {
+      "slug": "pulses",
+      "name": "Pulses & Dals",
+      "icon": "beans",
+      "rows": 582
+    },
+    {
+      "slug": "ready-meals",
+      "name": "Ready-to-Cook & Meals",
+      "icon": "package",
+      "rows": 86
+    },
+    {
+      "slug": "snacks",
+      "name": "Savoury Snacks",
+      "icon": "package",
+      "rows": 695
+    },
+    {
+      "slug": "spices",
+      "name": "Spices & Seasonings",
+      "icon": "carrot",
+      "rows": 1239
+    },
+    {
+      "slug": "sweets",
+      "name": "Chocolate, Sweets & Desserts",
+      "icon": "package",
+      "rows": 1132
+    },
+    {
+      "slug": "tea-coffee",
+      "name": "Tea & Coffee",
+      "icon": "coffee",
+      "rows": 565
+    },
+    {
+      "slug": "vegetables",
+      "name": "Vegetables",
+      "icon": "carrot",
+      "rows": 43
+    }
+  ]
+}
