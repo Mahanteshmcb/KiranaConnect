@@ -81,6 +81,22 @@ The benchmark launches independent checkouts for one shared stock item, with one
 
 On the local PostgreSQL 16 and PostGIS 3.5 test instance, the 50-session run completed 49 reservations and the 200-session run completed 199. Each rejected the single excess checkout. The measured p95 values on v0.2.0 were 573 ms and 2,430 ms respectively. Both runs used the restricted application login.
 
+## Recover after losing the local folder
+
+The private GitHub repository contains the application source, migrations, and `.env.example`. The real `.env.local` is intentionally ignored by Git. Deleting the local folder will not delete the GitHub repository, hosted Netlify site, Supabase project, or hosted database. It will delete any credentials that existed only in that local file.
+
+Keep local-only credentials and MFA recovery codes in an approved password manager or encrypted vault, not in GitHub, email, screenshots, or this repository. Netlify environment variables remain in the site's settings, but secret values may be masked; if a value was not backed up, rotate it at its provider and update Netlify rather than trying to recover it from source.
+
+To restore a development copy:
+
+```sh
+git clone https://github.com/Mahanteshmcb/KiranaConnect.git
+cd KiranaConnect
+npm ci
+```
+
+On Windows PowerShell, create a local sample environment with `Copy-Item .env.example .env.local`; on macOS/Linux, use `cp .env.example .env.local`. Keep demo mode enabled for local demo use. Add only the local values needed for development from the password manager. Re-authenticate the CLIs with `npx netlify login` and `npx supabase login`, then relink the site/project if needed. If a database password or API secret was lost, rotate it in Supabase or its provider and update the corresponding Netlify environment variable. Never commit the recreated `.env.local`.
+
 ## Prepare staging and production
 
 Use the [website completion plan](docs/website-completion-plan.md) for release acceptance criteria and the sequence for staging and pilot launch.
