@@ -36,6 +36,19 @@ export function isProviderUnavailable(error: { status?: number; name?: string } 
   return !!error && (error.name === "AuthRetryableFetchError" || (error.status ?? 0) >= 500);
 }
 
+export function phoneSignupProviderFailure(error: { code?: string } | null) {
+  switch (error?.code) {
+    case "phone_provider_disabled":
+      return new AppError(503, "Phone sign-up is disabled because SMS verification is not configured. Configure an SMS provider in Supabase Auth, then try again.", "PHONE_SIGNUP_DISABLED");
+    case "sms_send_failed":
+      return new AppError(503, "We could not send the verification code. Check the SMS provider settings and try again.", "SMS_DELIVERY_FAILED");
+    case "over_sms_send_rate_limit":
+      return new AppError(429, "Too many verification codes were requested. Please wait before trying again.", "SMS_RATE_LIMITED");
+    default:
+      return null;
+  }
+}
+
 // A single bounded refresh attempt avoids SDK backoff while the session row is locked.
 export async function rotateProviderCredentials(refreshToken: string, userId: string): Promise<ProviderCredentials | null> {
   const url = new URL("/auth/v1/token?grant_type=refresh_token", providerUrl());

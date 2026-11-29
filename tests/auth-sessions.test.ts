@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { PGlite, type Transaction } from "@electric-sql/pglite";
 import { activeCredentials, assignedRole, privilegedRole } from "../lib/auth";
+import { phoneSignupProviderFailure } from "../lib/auth-provider";
 import { appOrigin, credentialsFromProvider, newSessionToken, openData, readEmailFlow,
   normalizePhone, sealData, sealEmailFlow, sessionContext, sessionHash, type ProviderCredentials } from "../lib/auth-credentials";
 import type { Sql } from "../lib/db";
@@ -22,6 +23,22 @@ test("phone normalization accepts Indian national and international formats",() 
   assert.equal(normalizePhone("+91 (98765) 43210"),"+919876543210");
   assert.equal(normalizePhone("+14155552671"),"+14155552671");
   assert.equal(normalizePhone("12345"),null);
+});
+
+test("phone signup reports disabled SMS, delivery, and rate-limit errors",() => {
+  const disabled = phoneSignupProviderFailure({ code:"phone_provider_disabled" });
+  assert.equal(disabled?.status,503);
+  assert.equal(disabled?.code,"PHONE_SIGNUP_DISABLED");
+  assert.match(disabled?.message ?? "",/SMS verification is not configured/);
+
+  const delivery = phoneSignupProviderFailure({ code:"sms_send_failed" });
+  assert.equal(delivery?.status,503);
+  assert.equal(delivery?.code,"SMS_DELIVERY_FAILED");
+
+  const limited = phoneSignupProviderFailure({ code:"over_sms_send_rate_limit" });
+  assert.equal(limited?.status,429);
+  assert.equal(limited?.code,"SMS_RATE_LIMITED");
+  assert.equal(phoneSignupProviderFailure({ code:"weak_password" }),null);
 });
 
 function providerReply(userId:string,refreshToken:string, exp = Math.floor(Date.now()/1000)+3600) {

@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { appOrigin, credentialsFromProvider, flowCookie, flowLifetime, newSessionToken, openData,
   normalizePhone, readEmailFlow, sealData, sealEmailFlow, sessionContext, sessionCookie, sessionHash, type EmailFlow,
   type ProviderCredentials } from "./auth-credentials";
-import { authUnavailable, isProviderUnavailable, revokeProviderAccess, rotateProviderCredentials, serverAuth } from "./auth-provider";
+import { authUnavailable, isProviderUnavailable, phoneSignupProviderFailure, revokeProviderAccess, rotateProviderCredentials, serverAuth } from "./auth-provider";
 import { demoMode } from "./config";
 import { transaction, type Sql } from "./db";
 import { demoPeople, roles, type Actor, type Role } from "./domain";
@@ -183,6 +183,8 @@ export async function signUp(phone: string, email: string | undefined, password:
   const { data,error } = await serverAuth().auth.signUp({ phone:normalizedPhone,password,options:{
     data:{ full_name:name,contact_email:email?.trim().toLowerCase() || null },
   } });
+  const providerFailure = phoneSignupProviderFailure(error);
+  if (providerFailure) throw providerFailure;
   if (isProviderUnavailable(error)) throw authUnavailable();
   invariant(!error, 400, "The account could not be created. Check the mobile number and password requirements.");
   invariant(data.user,400,"The account could not be created. Check the mobile number and try again.");
