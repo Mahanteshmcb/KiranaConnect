@@ -100,7 +100,7 @@ export function sessionContext(tokenHash: string, userId: string) {
   return `kirana-auth-session:${tokenHash}:${userId}`;
 }
 
-export type EmailFlow = "signup" | "recovery";
+export type EmailFlow = "signup" | "recovery" | "email_change";
 
 export function validEmailToken(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{32,200}$/.test(value);

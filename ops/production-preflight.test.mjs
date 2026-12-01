@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { validateHostedEnvironment } from "../scripts/production-preflight.mjs";
+import { hostedDatabaseUrl } from "../scripts/database-tls.mjs";
+import { migrationHashes, releaseMigrationNames } from "../scripts/release-migrations.mjs";
 
 const staging = {
   KIRANA_ENVIRONMENT: "staging",
@@ -51,4 +53,21 @@ test("reports missing environment by variable name", () => {
   assert.match(messages, /AUTH_SESSION_KEY is required/);
   assert.match(messages, /RAZORPAY_WEBHOOK_SECRET is required/);
   assert.match(messages, /DATABASE_URL is required/);
+});
+
+test("runtime supplies the bundled CA and rejects a CA override", () => {
+  const url = hostedDatabaseUrl(staging.DATABASE_URL);
+  assert.match(url.searchParams.get("sslrootcert"), /certs[/\\]supabase-prod-ca-2021\.crt$/);
+  assert.equal(url.searchParams.get("sslmode"), "verify-full");
+  assert.throws(() => hostedDatabaseUrl(staging.DATABASE_URL + "&sslrootcert=other.crt"), /bundled Supabase CA/);
+});
+
+test("production excludes staging data and migration checksums recognize historical line endings", () => {
+  const preview = "024_staging_preview_stores.sql";
+  const files = ["002_access.sql", preview, "001_core.sql", "demo_seed.sql"];
+  assert.deepEqual(releaseMigrationNames(files, "production"), ["001_core.sql", "002_access.sql"]);
+  assert.deepEqual(releaseMigrationNames(files, "staging"), ["001_core.sql", "002_access.sql", preview]);
+  const source = "SELECT 1;\nSELECT 2;\n";
+  assert.equal(migrationHashes(source.replaceAll("\n", "\r\n")).canonical, migrationHashes(source).canonical);
+  assert.equal(migrationHashes(source).matches(migrationHashes(source.replace("2", "3")).canonical), false);
 });

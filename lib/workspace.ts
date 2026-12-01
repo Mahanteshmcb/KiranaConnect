@@ -1,25 +1,79 @@
 import { scopedRead, type Sql } from "./db";
 import { demoMode, paymentMode } from "./config";
-import { demoPoint, findNearbyStores, storeHoursSql } from "./delivery-pricing";
-import { readBasketProducts, readStorefrontProducts } from "./storefront";
+import { demoPoint, nearbyStoresQuery, storeHoursSql } from "./delivery-pricing";
+import { availableStorefrontItem, readBasketProducts, storefrontFeaturedOrder, storefrontPageLimit, storefrontProductColumns } from "./storefront";
 import type { Actor, Address, Audit, BasketSummary, CartStore, Category, Document, Hour, Metrics, Notice, Order, Point, Product, RetailSummary, Staff, Store, Ticket, Workspace } from "./domain";
+
+function emptyWorkspace(actor:Actor | null):Workspace {
+  return {
+    actor,demo:demoMode(),paymentMode:paymentMode(),stores:[],categories:[],products:[],shopNextCursor:null,basketProducts:[],addresses:[],
+    cart:[],baskets:[],orders:[],notices:[],tickets:[],workers:[],tasks:[],documents:[],audits:[],pendingRefunds:[],hours:[],staff:[],
+    canEditInventory:false,paymentIncidents:[],
+  };
+}
+
+async function loadNearbyStorefront(tx:Sql,workspace:Workspace,requestedStore:string | undefined,point:Point) {
+  const preview = await tx.one<{
+    stores:Workspace["nearbyStores"];
+    store_id:string | null;
+    categories:Category[];
+    products:(Product & { sort_rank:number })[];
+  }>(`WITH nearby AS MATERIALIZED (${nearbyStoresQuery}),
+    chosen_store AS MATERIALIZED (
+      SELECT n.id FROM nearby n
+      ORDER BY CASE WHEN $4::text IS NOT NULL AND (n.id::text=$4 OR n.slug=$4) THEN 0 ELSE 1 END,
+        n.distance_meters,n.id LIMIT 1
+    ),
+    product_rows AS (
+      SELECT ${storefrontProductColumns},${storefrontFeaturedOrder} AS sort_rank
+      FROM store_products sp JOIN products p ON p.id=sp.product_id JOIN categories c ON c.id=p.category_id
+      WHERE sp.store_id=(SELECT id FROM chosen_store) AND ${availableStorefrontItem}
+      ORDER BY sort_rank,p.name,sp.id LIMIT ${storefrontPageLimit + 1}
+    )
+    SELECT
+      coalesce((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.distance_meters,n.id) FROM nearby n),'[]'::jsonb) AS stores,
+      (SELECT id FROM chosen_store) AS store_id,
+      coalesce((SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'slug',c.slug,'icon',c.icon)
+        ORDER BY c.sort_order,c.name,c.id)
+        FROM categories c WHERE c.archived_at IS NULL AND EXISTS (
+          SELECT 1 FROM products p JOIN store_products sp ON sp.product_id=p.id
+          WHERE p.category_id=c.id AND p.archived_at IS NULL
+            AND sp.store_id=(SELECT id FROM chosen_store) AND sp.archived_at IS NULL AND sp.is_available
+        )),'[]'::jsonb) AS categories,
+      coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.sort_rank,p.name,p.id) FROM product_rows p),'[]'::jsonb) AS products`,
+  [point.lat,point.lon,demoMode(),requestedStore ?? null]);
+  if (!preview) throw new Error("The storefront preview could not be loaded.");
+  const stores = preview.stores ?? [];
+  workspace.nearbyStores = stores;
+  workspace.stores = stores;
+  workspace.storeId = preview.store_id ?? undefined;
+  workspace.categories = preview.categories;
+  const rows = preview.products;
+  workspace.products = rows.slice(0,storefrontPageLimit).map(({ sort_rank,...product }) => product);
+  const last = rows[storefrontPageLimit - 1];
+  workspace.shopNextCursor = rows.length > storefrontPageLimit && last
+    ? Buffer.from(JSON.stringify([last.sort_rank,last.name,last.id])).toString("base64url") : null;
+}
 
 export function readWorkspace(actor: Actor | null, requestedStore?: string, location?:Point, requestedOrder?:string, basket?:string): Promise<Workspace> {
   return scopedRead(actor,async tx => {
-    const workspace: Workspace = {
-      actor, demo:demoMode(), paymentMode:paymentMode(), stores:[], categories:[], products:[], shopNextCursor:null, basketProducts:[], addresses:[],
-      cart:[], baskets:[], orders:[], notices:[], tickets:[], workers:[], tasks:[], documents:[], audits:[], pendingRefunds:[], hours:[], staff:[], canEditInventory:false, paymentIncidents:[],
-    };
+    const workspace = emptyWorkspace(actor);
     const role = actor?.role ?? "customer";
+    if (actor) {
+      workspace.profile = await tx.one<{ full_name:string;email:string | null;phone_number:string | null }>(
+        "SELECT full_name,email,phone_number FROM profiles WHERE id=$1",[actor.id]);
+    }
     if (role === "customer" && actor) {
       workspace.addresses = await tx.rows<Address>("SELECT id,label,address_line,latitude,longitude,is_default FROM customer_addresses ORDER BY is_default DESC,label,id");
     }
     if (role === "customer" || role === "retailer") {
       if (role === "customer") {
         const address = workspace.addresses[0];
-        workspace.shoppingPoint = location ?? (address ? { lat:address.latitude,lon:address.longitude } : demoMode() ? demoPoint : undefined);
-        workspace.nearbyStores = workspace.shoppingPoint ? await findNearbyStores(tx,workspace.shoppingPoint) : [];
-        workspace.stores = workspace.nearbyStores;
+        workspace.isLocationPreview = !location && !address && !demoMode() && process.env.KIRANA_ENVIRONMENT === "staging";
+        workspace.shoppingPoint = location ?? (address ? { lat:address.latitude,lon:address.longitude }
+          : demoMode() || workspace.isLocationPreview ? demoPoint : undefined);
+        workspace.nearbyStores = [];
+        if (workspace.shoppingPoint) await loadNearbyStorefront(tx,workspace,requestedStore,workspace.shoppingPoint);
       } else {
         workspace.stores = await tx.rows<Store>(`SELECT s.id,s.name,s.slug,s.locality,s.address_line,s.description,
           s.owner_id,s.phone_number,s.is_active,s.accepting_orders,$1 OR ${storeHoursSql} AS is_open,d.base_delivery_fee_paise AS fee,
@@ -27,20 +81,7 @@ export function readWorkspace(actor: Actor | null, requestedStore?: string, loca
           FROM stores s JOIN store_delivery_settings d ON d.store_id=s.id
           WHERE kirana_store(s.id) ORDER BY s.name,s.id`,[demoMode()]);
       }
-      workspace.storeId = (workspace.stores.find(store => store.id === requestedStore || store.slug === requestedStore) ?? workspace.stores[0])?.id;
-      if (workspace.storeId && role === "customer") {
-        workspace.categories = await tx.rows<Category>(`SELECT c.id,c.name,c.slug,c.icon
-          FROM categories c
-          WHERE c.archived_at IS NULL AND EXISTS (
-            SELECT 1 FROM products p JOIN store_products sp ON sp.product_id=p.id
-            WHERE p.category_id=c.id AND p.archived_at IS NULL
-              AND sp.store_id=$1 AND sp.archived_at IS NULL AND sp.is_available
-          )
-          ORDER BY c.sort_order,c.name,c.id`,[workspace.storeId]);
-        const page = await readStorefrontProducts(tx,workspace.storeId);
-        workspace.products = page.items;
-        workspace.shopNextCursor = page.nextCursor;
-      }
+      if (role === "retailer") workspace.storeId = (workspace.stores.find(store => store.id === requestedStore || store.slug === requestedStore) ?? workspace.stores[0])?.id;
       if (workspace.storeId && role === "retailer") {
         workspace.categories = await tx.rows<Category>("SELECT id,name,slug,icon FROM categories WHERE archived_at IS NULL ORDER BY sort_order,name");
         workspace.products = await tx.rows<Product>(`SELECT sp.id,sp.store_id,sp.product_id,p.name,p.brand,p.base_unit,c.slug AS category,p.image_path,
@@ -89,9 +130,11 @@ export function readWorkspace(actor: Actor | null, requestedStore?: string, loca
         CASE WHEN $2::boolean THEN coalesce(sum(subtotal_paise) FILTER (WHERE status='delivered'),0)::bigint END AS merchandise_paise
         FROM orders WHERE store_id=$1 AND kirana_store($1,'orders')
         AND (created_at >= now()-interval '30 days' OR status IN ('placed','accepted','packed','out_for_delivery'))`,[workspace.storeId,owner]);
-      workspace.workers = await tx.rows("SELECT p.id,p.full_name FROM profiles p JOIN user_roles ur ON ur.user_id=p.id WHERE ur.role_name='delivery' ORDER BY p.full_name");
+      workspace.workers = await tx.rows(`SELECT p.id,p.full_name FROM profiles p JOIN user_roles ur ON ur.user_id=p.id
+        JOIN store_staff ss ON ss.user_id=p.id AND ss.store_id=$1 AND ss.staff_role='delivery'
+        WHERE ur.role_name='delivery' ORDER BY p.full_name,p.id`,[workspace.storeId]);
       workspace.hours = await tx.rows<Hour>("SELECT store_id,day_of_week,open_time::text,close_time::text,is_closed FROM store_business_hours WHERE store_id=$1 ORDER BY day_of_week",[workspace.storeId]);
-      workspace.staff = await tx.rows<Staff>("SELECT id,store_id,user_id,staff_role,permissions FROM store_staff WHERE store_id=$1 ORDER BY staff_role",[workspace.storeId]);
+      workspace.staff = await tx.rows<Staff>("SELECT id,store_id,user_id,staff_role,permissions FROM store_staff WHERE store_id=$1 AND staff_role<>'delivery' ORDER BY staff_role",[workspace.storeId]);
     }
     if (role === "delivery") workspace.tasks = await tx.rows("SELECT id,order_id,status FROM delivery_tasks ORDER BY created_at DESC LIMIT 50");
     if (role === "support" || role === "admin") workspace.tickets = await readTickets(tx);

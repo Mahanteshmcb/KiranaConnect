@@ -38,15 +38,17 @@ export function quoteSavedAddress(actor:Actor,storeId:string,addressId:string) {
   });
 }
 
+export const nearbyStoresQuery = `
+  SELECT s.id,s.name,s.slug,s.locality,s.address_line,s.description,s.latitude AS lat,s.longitude AS lon,
+    ($3 OR ${storeHoursSql}) AS is_open,d.min_order_paise AS minimum,d.max_radius_meters AS radius,
+    d.base_delivery_fee_paise AS base_fee,kc_delivery_fee(0,d.per_km_paise,dst.metres) AS distance_fee,
+    d.handling_fee_paise AS handling_fee,kc_delivery_fee(d.base_delivery_fee_paise,d.per_km_paise,dst.metres)+d.handling_fee_paise AS fee,
+    dst.metres AS distance_meters
+  FROM stores s JOIN store_delivery_settings d ON d.store_id=s.id
+  CROSS JOIN LATERAL (SELECT ceil(kc_distance(s,$1,$2))::int AS metres) dst
+  WHERE s.is_active AND s.accepting_orders AND kirana_in_range(s,$1,$2,d.max_radius_meters)
+  ORDER BY dst.metres,s.id LIMIT 12`;
+
 export function findNearbyStores(tx:Sql,point:Point) {
-  return tx.rows<NearbyStore>(`
-    SELECT s.id,s.name,s.slug,s.locality,s.address_line,s.description,s.latitude AS lat,s.longitude AS lon,
-      ($3 OR ${storeHoursSql}) AS is_open,d.min_order_paise AS minimum,d.max_radius_meters AS radius,
-      d.base_delivery_fee_paise AS base_fee,kc_delivery_fee(0,d.per_km_paise,dst.metres) AS distance_fee,
-      d.handling_fee_paise AS handling_fee,kc_delivery_fee(d.base_delivery_fee_paise,d.per_km_paise,dst.metres)+d.handling_fee_paise AS fee,
-      dst.metres AS distance_meters
-    FROM stores s JOIN store_delivery_settings d ON d.store_id=s.id
-    CROSS JOIN LATERAL (SELECT ceil(kc_distance(s,$1,$2))::int AS metres) dst
-    WHERE s.is_active AND s.accepting_orders AND kirana_in_range(s,$1,$2,d.max_radius_meters)
-    ORDER BY dst.metres,s.id LIMIT 12`,[point.lat,point.lon,demoMode()]);
+  return tx.rows<NearbyStore>(nearbyStoresQuery,[point.lat,point.lon,demoMode()]);
 }

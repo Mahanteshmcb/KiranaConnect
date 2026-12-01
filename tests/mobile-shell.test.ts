@@ -3,6 +3,12 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import manifest from "../app/manifest";
+import { isEmbeddedInstallBrowser } from "../app/components/mobile-app";
+
+test("embedded VS Code browsers are directed to a regular PWA-capable browser",() => {
+  assert.equal(isEmbeddedInstallBrowser("Mozilla/5.0 Electron/38.0 VSCode"),true);
+  assert.equal(isEmbeddedInstallBrowser("Mozilla/5.0 Chrome/136.0 Safari/537.36"),false);
+});
 
 test("all manifest and Apple icons exist at their published dimensions",async () => {
   const app = manifest();

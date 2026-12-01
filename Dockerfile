@@ -21,6 +21,7 @@ COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/database ./database
+COPY --from=build --chown=node:node /app/certs ./certs
 COPY --from=build --chown=node:node /app/scripts ./scripts
 COPY --from=build --chown=node:node /app/data ./data
 COPY --from=build --chown=node:node /app/ops/container-entrypoint.sh ./ops/container-entrypoint.sh

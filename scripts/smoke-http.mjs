@@ -37,7 +37,7 @@ assert.ok(mobile.icons.some(icon=>icon.purpose==="maskable"));
 const serviceWorker = await fetch(origin+"/sw.js");
 assert.equal(serviceWorker.headers.get("service-worker-allowed"),"/");
 assert.match(serviceWorker.headers.get("cache-control"),/no-cache/);
-assert.match(await api("/install"),/Add to Home Screen/);
+assert.match(await api("/install"),/Install KiranaConnect/);
 for (const route of ["/shop","/shop/category/pantry","/nearby","/basket","/orders","/account","/addresses","/notifications","/workbench"]) {
   assert.match(await api(route),/KiranaConnect/);
 }

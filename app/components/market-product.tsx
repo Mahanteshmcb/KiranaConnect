@@ -39,7 +39,7 @@ export function MarketProduct({ data,id,busy,change }:{
       ? <><ErrorNote>{state.error}</ErrorNote><button className="button outline" onClick={()=>setRetry(value=>value+1)}>Try again</button></>
       : !product ? <p role="status" className="subtle">Loading product…</p>
       : <section className="market-product panel">
-        <ProductPhoto product={product} />
+        <ProductPhoto product={product} showThumbnails />
         <div className="market-product-content">
           <p className="subtle"><ShopIcon size={16} /> {store.name}</p>
           <h1>{product.name}</h1>

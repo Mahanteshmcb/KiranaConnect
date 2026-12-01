@@ -4,7 +4,8 @@ import { cookies } from "next/headers";
 import { appOrigin, credentialsFromProvider, flowCookie, flowLifetime, newSessionToken, openData,
   normalizePhone, readEmailFlow, sealData, sealEmailFlow, sessionContext, sessionCookie, sessionHash, type EmailFlow,
   type ProviderCredentials } from "./auth-credentials";
-import { authUnavailable, isProviderUnavailable, phoneSignupProviderFailure, revokeProviderAccess, rotateProviderCredentials, serverAuth } from "./auth-provider";
+import { authUnavailable, emailProviderFailure, isProviderUnavailable, phoneSignupProviderFailure, revokeProviderAccess,
+  rotateProviderCredentials, serverAuth } from "./auth-provider";
 import { demoMode } from "./config";
 import { transaction, type Sql } from "./db";
 import { demoPeople, roles, type Actor, type Role } from "./domain";
@@ -26,7 +27,9 @@ type SessionRow = {
 };
 
 function demoSignature(value: string) {
-  return createHmac("sha256", demoSecret).update(value).digest("hex");
+  const key = process.env.KIRANA_ENVIRONMENT === "demo" ? process.env.AUTH_SESSION_KEY : demoSecret;
+  invariant(key,503,"Demo session configuration is unavailable.");
+  return createHmac("sha256", key).update(value).digest("hex");
 }
 
 export function constantEqual(a: string, b: string) {
@@ -43,15 +46,20 @@ export function assignedRole(rows: { role_name:Role }[]) {
   return [...roles].reverse().find(role => rows.some(row => row.role_name === role));
 }
 
+function providerUserMissing(error:{ code?:string; message?:string; status?:number }|null) {
+  return error?.code === "user_not_found" || error?.status === 400 && /user not found/i.test(error.message ?? "");
+}
+
 async function readRole(tx:Sql, userId:string) {
   return assignedRole(await tx.rows<{ role_name:Role }>("SELECT role_name FROM user_roles WHERE user_id=$1", [userId]));
 }
 
 async function createProfile(tx:Sql, user:User) {
   const preferredName = typeof user.user_metadata?.full_name === "string" ? user.user_metadata.full_name.trim() : "";
-  const contactEmail = user.email ?? (typeof user.user_metadata?.contact_email === "string" ? user.user_metadata.contact_email : null);
-  const phone = user.phone ? normalizePhone(user.phone) : null;
-  const name = (preferredName || user.email?.split("@")[0] || phone || "Customer").slice(0,120);
+  const contactEmail = user.email_confirmed_at ? user.email : null;
+  const contactPhone = typeof user.user_metadata?.contact_phone === "string" ? user.user_metadata.contact_phone : null;
+  const phone = user.phone ? normalizePhone(user.phone) : normalizePhone(contactPhone ?? "");
+  const name = (preferredName || contactEmail?.split("@")[0] || phone || "Customer").slice(0,120);
   // Only a newly created profile receives a default role. Provisioned profiles retain their assignments.
   await tx.run(`WITH created AS (
       INSERT INTO profiles(id,full_name,email,phone_number) VALUES($1,$2,$3,$4)
@@ -59,7 +67,7 @@ async function createProfile(tx:Sql, user:User) {
     ) INSERT INTO user_roles(user_id,role_name)
       SELECT id,'customer' FROM created ON CONFLICT DO NOTHING`, [user.id,name,contactEmail,phone]);
   if (contactEmail || phone) {
-    await tx.run(`UPDATE profiles SET email=coalesce(email,$2),phone_number=coalesce(phone_number,$3) WHERE id=$1`,
+    await tx.run(`UPDATE profiles SET email=coalesce($2,email),phone_number=coalesce(phone_number,$3) WHERE id=$1`,
       [user.id,contactEmail,phone]);
   }
 }
@@ -122,7 +130,9 @@ export async function getActor(): Promise<Actor | null> {
 
 export async function setDemoRole(role: Role) {
   invariant(demoMode(), 403, "Demo sign-in is unavailable.");
-  (await cookies()).set(demoCookie,`${role}.${demoSignature(role)}`,{ ...cookieOptions, secure:false,maxAge:customerLifetime });
+  (await cookies()).set(demoCookie,`${role}.${demoSignature(role)}`,{
+    ...cookieOptions,secure:process.env.KIRANA_ENVIRONMENT === "demo",maxAge:customerLifetime,
+  });
 }
 
 async function persistSession(user:User, providerSession:unknown) {
@@ -158,8 +168,9 @@ export async function signIn(identity: string, password: string, otp?: string) {
     ? { email:identity.trim().toLowerCase(),password }
     : { phone:phone!,password });
   if (isProviderUnavailable(result.error)) throw authUnavailable();
-  invariant(result.data.session && result.data.user, 401, "Check your email and password.");
+  invariant(result.data.session && result.data.user,401,"Check your sign-in details and confirm your email if you registered by email.");
   const user = result.data.user;
+  invariant(isEmail ? user.email_confirmed_at : user.phone_confirmed_at,401,"Confirm your sign-in details before signing in.");
   const role = await transaction(tx => readRole(tx,user.id));
   if (privilegedRole(role)) {
     invariant(otp, 401, "Enter the six-digit code from your authenticator.");
@@ -176,23 +187,25 @@ export async function signIn(identity: string, password: string, otp?: string) {
   await persistSession(user,result.data.session);
 }
 
-export async function signUp(phone: string, email: string | undefined, password: string, name: string) {
+export async function signUp(email:string,phone:string,password:string,name:string) {
   invariant(!demoMode(), 400, "Choose a demo workspace to sign in.");
   const normalizedPhone = normalizePhone(phone);
   invariant(normalizedPhone,400,"Enter a valid mobile number.");
-  const { data,error } = await serverAuth().auth.signUp({ phone:normalizedPhone,password,options:{
-    data:{ full_name:name,contact_email:email?.trim().toLowerCase() || null },
+  const normalizedEmail = email.trim().toLowerCase();
+  const { data,error } = await serverAuth().auth.signUp({ email:normalizedEmail,password,options:{
+    emailRedirectTo:new URL("/api/session/verify",appOrigin()).toString(),
+    data:{ full_name:name,contact_phone:normalizedPhone },
   } });
-  const providerFailure = phoneSignupProviderFailure(error);
+  const providerFailure = emailProviderFailure(error);
   if (providerFailure) throw providerFailure;
   if (isProviderUnavailable(error)) throw authUnavailable();
-  invariant(!error, 400, "The account could not be created. Check the mobile number and password requirements.");
-  invariant(data.user,400,"The account could not be created. Check the mobile number and try again.");
+  invariant(!error,400,"The account could not be created. Check the email address and password requirements.");
+  invariant(data.user,400,"The account could not be created. Check the email address and try again.");
   if (data.session) {
-    invariant(data.user.phone_confirmed_at,503,"Phone confirmation is disabled. Enable SMS confirmation in Supabase Auth and try again.");
-    await persistSession(data.user,data.session);
+    await revokeProviderAccess(data.session.access_token,"local");
+    throw new AppError(503,"Email confirmation is temporarily unavailable.","EMAIL_CONFIRMATION_UNAVAILABLE");
   }
-  return { confirmationRequired:!data.session,phone:normalizedPhone };
+  return { confirmationRequired:true,email:normalizedEmail };
 }
 
 export async function confirmPhone(phone:string, token:string) {
@@ -203,14 +216,91 @@ export async function confirmPhone(phone:string, token:string) {
   const verified = await client.auth.verifyOtp({ phone:normalizedPhone,token,type:"sms" });
   if (isProviderUnavailable(verified.error)) throw authUnavailable();
   invariant(verified.data.user && verified.data.session,400,"That code is invalid or expired. Request a new code and try again.");
-  await persistSession(verified.data.user,verified.data.session);
+  let user = verified.data.user;
+  const pendingEmail = typeof user.user_metadata?.contact_email === "string"
+    ? user.user_metadata.contact_email.trim().toLowerCase() : "";
+  let emailConfirmationRequired = false;
+  if (pendingEmail) {
+    invariant(!user.email || user.email === pendingEmail,409,
+      "This phone account already has a different email address. Sign in and manage its contact details.");
+    if (!user.email_confirmed_at) {
+      if (user.email !== pendingEmail) {
+        const restored = await client.auth.setSession({
+          access_token:verified.data.session.access_token,refresh_token:verified.data.session.refresh_token,
+        });
+        if (isProviderUnavailable(restored.error)) throw authUnavailable();
+        invariant(!restored.error,401,"Sign in again before confirming your email address.");
+        const linked = await client.auth.updateUser({ email:pendingEmail },{
+          emailRedirectTo:new URL("/api/session/verify",appOrigin()).toString(),
+        });
+        if (isProviderUnavailable(linked.error)) throw authUnavailable();
+        invariant(linked.data.user,400,"The email address could not be linked. Check that it is not already in use.");
+        user = linked.data.user;
+      }
+      emailConfirmationRequired = true;
+    }
+  }
+  await persistSession(user,verified.data.session);
+  return { emailConfirmationRequired };
+}
+
+export async function requestLoginOtp(channel:"phone"|"email", identity:string) {
+  invariant(!demoMode(),400,"Choose a demo workspace to sign in.");
+  const client = serverAuth();
+  const phone = channel === "phone" ? normalizePhone(identity) : null;
+  invariant(channel === "email" || phone,400,"Enter a valid mobile number.");
+  const result = await client.auth.signInWithOtp(channel === "phone"
+    ? { phone:phone!,options:{ shouldCreateUser:false } }
+    : { email:identity.trim().toLowerCase(),options:{ shouldCreateUser:false } });
+  if (isProviderUnavailable(result.error)) throw authUnavailable();
+  const providerFailure = phoneSignupProviderFailure(result.error);
+  if (providerFailure) throw providerFailure;
+  const emailFailure = channel === "email" ? emailProviderFailure(result.error) : null;
+  if (emailFailure) throw emailFailure;
+  if (providerUserMissing(result.error)) return;
+  invariant(!result.error,400,"A sign-in code could not be sent. Check the address or number and try again.");
+}
+
+export async function verifyLoginOtp(channel:"phone"|"email", identity:string, token:string, authenticatorCode?:string) {
+  invariant(!demoMode(),400,"Choose a demo workspace to sign in.");
+  const phone = channel === "phone" ? normalizePhone(identity) : null;
+  invariant(channel === "email" || phone,400,"Enter a valid mobile number.");
+  const client = serverAuth();
+  const verified = await client.auth.verifyOtp(channel === "phone"
+    ? { phone:phone!,token,type:"sms" }
+    : { email:identity.trim().toLowerCase(),token,type:"email" });
+  if (isProviderUnavailable(verified.error)) throw authUnavailable();
+  invariant(verified.data.user && verified.data.session,401,"That code is invalid or expired. Request a new code and try again.");
+  const user = verified.data.user;
+  invariant(channel === "email" ? user.email_confirmed_at : user.phone_confirmed_at,401,"Confirm your sign-in details before signing in.");
+  const role = await transaction(tx => readRole(tx,user.id));
+  if (privilegedRole(role)) {
+    invariant(authenticatorCode,401,"Enter the six-digit code from your authenticator.");
+    const factors = await client.auth.mfa.listFactors();
+    if (isProviderUnavailable(factors.error)) throw authUnavailable();
+    const factor = factors.data?.totp.find(item => item.status === "verified");
+    invariant(factor,403,"An enrolled authenticator is required for this account.");
+    const elevated = await client.auth.mfa.challengeAndVerify({ factorId:factor.id,code:authenticatorCode });
+    if (isProviderUnavailable(elevated.error)) throw authUnavailable();
+    invariant(elevated.data?.access_token,401,"The authenticator code could not be verified.");
+    await persistSession(user,elevated.data);
+    return;
+  }
+  await persistSession(user,verified.data.session);
 }
 
 async function authenticatedProviderClient() {
   const jar = await cookies();
   const hash = sessionHash(jar.get(sessionCookie)?.value);
   invariant(hash,401,"Sign in before managing an authenticator.");
-  const active = await transaction(tx => activeCredentials(tx,hash));
+  const active = await transaction(async tx => {
+    const active = await activeCredentials(tx,hash);
+    if (!active) return null;
+    const role = await readRole(tx,active.row.user_id);
+    if (!role || privilegedRole(role) && (active.credentials.aal !== "aal2" ||
+        +active.row.created_at + operatorLifetime * 1000 <= Date.now())) return null;
+    return active;
+  });
   invariant(active,401,"Your session has expired. Sign in again.");
   const client = serverAuth();
   const result = await client.auth.setSession({
@@ -219,6 +309,35 @@ async function authenticatedProviderClient() {
   if (isProviderUnavailable(result.error)) throw authUnavailable();
   invariant(result.data.user && result.data.session,401,"Sign in again before managing an authenticator.");
   return { client,user:result.data.user,session:result.data.session };
+}
+
+export async function updateOwnProfile(input:{ name:string;email:string;phone:string }) {
+  invariant(!demoMode(),400,"Profile editing is unavailable in the demo.");
+  const { client,user,session } = await authenticatedProviderClient();
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  const phone = normalizePhone(input.phone);
+  invariant(name,400,"Enter your name.");
+  invariant(phone,400,"Enter a valid mobile number.");
+  const emailChanged = email !== (user.email ?? "").trim().toLowerCase();
+  const updated = await client.auth.updateUser({
+    data:{ ...user.user_metadata,full_name:name,contact_phone:phone },
+    ...(emailChanged ? { email } : {}),
+  },emailChanged ? { emailRedirectTo:new URL("/api/session/verify",appOrigin()).toString() } : undefined);
+  if (isProviderUnavailable(updated.error)) throw authUnavailable();
+  invariant(updated.data.user,400,"Your profile could not be updated. Check the email address and try again.");
+  await persistSession(updated.data.user,session);
+  await transaction(tx => tx.run("UPDATE profiles SET full_name=$2,phone_number=$3 WHERE id=$1",[user.id,name,phone]));
+  return { emailChangePending:emailChanged && updated.data.user.email?.trim().toLowerCase() !== email };
+}
+
+export async function changeOwnPassword(password:string) {
+  invariant(!demoMode(),400,"Password changes are unavailable in the demo.");
+  const { client,user,session } = await authenticatedProviderClient();
+  const updated = await client.auth.updateUser({ password });
+  if (isProviderUnavailable(updated.error)) throw authUnavailable();
+  invariant(!updated.error && updated.data.user,400,"The password could not be changed. Try again.");
+  await persistSession(updated.data.user,session);
 }
 
 export async function beginAuthenticatorSetup() {
@@ -272,7 +391,44 @@ export async function requestPasswordRecovery(email:string) {
     redirectTo:new URL("/api/session/verify",appOrigin()).toString(),
   });
   if (isProviderUnavailable(error)) throw authUnavailable();
+  const emailFailure = emailProviderFailure(error);
+  if (emailFailure) throw emailFailure;
   // Do not disclose whether the account exists, is disabled, or is being rate-limited.
+}
+
+export async function requestPhonePasswordRecovery(phone:string) {
+  invariant(!demoMode(),400,"Password recovery is unavailable in the demo.");
+  const normalizedPhone = normalizePhone(phone);
+  invariant(normalizedPhone,400,"Enter a valid mobile number.");
+  const { error } = await serverAuth().auth.signInWithOtp({
+    phone:normalizedPhone,options:{ shouldCreateUser:false },
+  });
+  if (isProviderUnavailable(error)) throw authUnavailable();
+  const providerFailure = phoneSignupProviderFailure(error);
+  if (providerFailure) throw providerFailure;
+  if (providerUserMissing(error)) return;
+  invariant(!error,400,"A recovery code could not be sent. Check the number and try again.");
+}
+
+export async function completePhonePasswordRecovery(phone:string, token:string, password:string) {
+  invariant(!demoMode(),400,"Password recovery is unavailable in the demo.");
+  const normalizedPhone = normalizePhone(phone);
+  invariant(normalizedPhone,400,"Enter a valid mobile number.");
+  const client = serverAuth();
+  const verified = await client.auth.verifyOtp({ phone:normalizedPhone,token,type:"sms" });
+  if (isProviderUnavailable(verified.error)) throw authUnavailable();
+  invariant(verified.data.user && verified.data.session,400,"That code is invalid or expired. Request a new code and try again.");
+  const updated = await client.auth.updateUser({ password });
+  if (isProviderUnavailable(updated.error)) throw authUnavailable();
+  invariant(updated.data.user,400,"The password could not be changed. Request a new recovery code and try again.");
+  const updatedUser = updated.data.user;
+  await transaction(tx => tx.run("DELETE FROM auth_sessions WHERE user_id=$1",[updatedUser.id]));
+  const jar = await cookies();
+  const existing = sessionHash(jar.get(sessionCookie)?.value);
+  if (existing && !(await transaction(tx => findSession(tx,existing)))) {
+    jar.set(sessionCookie,"",{ ...cookieOptions,maxAge:0 });
+  }
+  await revokeProviderAccess(verified.data.session.access_token,"global");
 }
 
 export async function resendConfirmation(email:string) {
@@ -281,11 +437,22 @@ export async function resendConfirmation(email:string) {
     options:{ emailRedirectTo:new URL("/api/session/verify",appOrigin()).toString() },
   });
   if (isProviderUnavailable(error)) throw authUnavailable();
+  const emailFailure = emailProviderFailure(error);
+  if (emailFailure) throw emailFailure;
 }
 
 export async function beginEmailFlow(type:EmailFlow, tokenHash:string) {
   invariant(!demoMode(), 404, "Email links are unavailable in the demo.");
   (await cookies()).set(flowCookie,sealEmailFlow(type,tokenHash),{ ...cookieOptions,maxAge:flowLifetime });
+}
+
+export async function declineEmailSignup() {
+  invariant(!demoMode(), 404, "Email links are unavailable in the demo.");
+  const jar = await cookies();
+  const value = jar.get(flowCookie)?.value;
+  const flow = value ? readEmailFlow(value,"signup") : null;
+  invariant(flow,400,"This link has expired or was already used. Request a new one.","AUTH_LINK_INVALID");
+  jar.set(flowCookie,"",{ ...cookieOptions,maxAge:0 });
 }
 
 export async function completeEmailFlow(type:EmailFlow,password?:string) {
@@ -298,7 +465,8 @@ export async function completeEmailFlow(type:EmailFlow,password?:string) {
   const verified = await client.auth.verifyOtp({ type,token_hash:flow.tokenHash });
   if (isProviderUnavailable(verified.error)) throw authUnavailable();
   jar.set(flowCookie,"",{ ...cookieOptions,maxAge:0 });
-  invariant(verified.data.user,400,"This link has expired or was already used. Request a new one.","AUTH_LINK_INVALID");
+  const verifiedUser = verified.data.user;
+  invariant(verifiedUser,400,"This link has expired or was already used. Request a new one.","AUTH_LINK_INVALID");
   if (type === "recovery") {
     invariant(password && verified.data.session,400,"This link has expired or was already used. Request a new one.","AUTH_LINK_INVALID");
     const updated = await client.auth.updateUser({ password });
@@ -312,6 +480,13 @@ export async function completeEmailFlow(type:EmailFlow,password?:string) {
       if (!otherAccount) jar.set(sessionCookie,"",{ ...cookieOptions,maxAge:0 });
     }
     await revokeProviderAccess(verified.data.session.access_token,"global");
+  } else if (type === "email_change") {
+    invariant(verified.data.session,400,"Email verification did not complete. Request a new verification link.","AUTH_LINK_INVALID");
+    const confirmedEmail = verifiedUser.email?.trim().toLowerCase();
+    invariant(confirmedEmail && verifiedUser.email_confirmed_at,400,
+      "The email address has not been confirmed. Request a new verification link.","AUTH_LINK_INVALID");
+    await transaction(tx => tx.run("UPDATE profiles SET email=$2 WHERE id=$1",[verifiedUser.id,confirmedEmail]));
+    await revokeProviderAccess(verified.data.session.access_token,"local");
   } else if (verified.data.session) {
     await revokeProviderAccess(verified.data.session.access_token,"local");
   }

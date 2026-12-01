@@ -206,11 +206,12 @@ test("only the approved store owner can pause or reopen order acceptance",async 
   assert.equal((await readWorkspace(null)).stores.some(store=>store.id===demoStore),true);
 });
 
-test("operator roles can only be provisioned by an admin to a phone-verified customer",async () => {
-  await assert.rejects(act(customer,{ kind:"operator-provision",userId:secondCustomer.id,role:"retailer" }),isStatus(403));
-  await act(admin,{ kind:"operator-provision",userId:secondCustomer.id,role:"retailer" });
+test("operator roles can only be provisioned by an admin to an email-confirmed customer",async () => {
+  await assert.rejects(act(customer,{ kind:"operator-provision",email:"rohan@example.test",role:"retailer" }),isStatus(403));
+  await act(admin,{ kind:"operator-provision",email:"rohan@example.test",role:"retailer" });
   const role=await transaction(tx=>tx.one("SELECT 1 FROM user_roles WHERE user_id=$1 AND role_name='retailer'",[secondCustomer.id]));
   assert.ok(role);
+  await assert.rejects(act(admin,{ kind:"operator-provision",email:"rohan@example.test",role:"support" }),isStatus(409));
 });
 
 test("merchant documents and delivery proof enforce access on upload and download",async () => {
@@ -270,7 +271,7 @@ test("signed payment capture and late cancelled capture update the financial led
 test("admin can create a store and catalog, and a retailer can list the product",async () => {
   const category = await act<{ id:string }>(admin,{ kind:"category-save",name:"Test staples",slug:"test-staples" });
   const product = await act<{ id:string }>(admin,{ kind:"product-save",categoryId:category.id,name:"Test whole grains",unit:"500 g",mrp:12200,barcode:"KC-PILOT-500" });
-  const storefront = await act<{ id:string }>(admin,{ kind:"merchant-create",ownerId:merchant.id,name:"New Test Store",slug:"new-test-store",
+  const storefront = await act<{ id:string }>(admin,{ kind:"merchant-create",ownerEmail:"meera@example.test",name:"New Test Store",slug:"new-test-store",
     address:"Pilot test address",locality:"Koramangala",lat:12.9348,lon:77.6145 });
   await act(merchant,{ kind:"product-list",storeId:storefront.id,productId:product.id,quantity:30,price:11600,note:"Initial inventory" });
   assert.ok((await readWorkspace(merchant,storefront.id)).products.some(item => item.product_id === product.id && item.available === 30));

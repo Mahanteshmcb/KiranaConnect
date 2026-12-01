@@ -49,6 +49,17 @@ export function phoneSignupProviderFailure(error: { code?: string } | null) {
   }
 }
 
+export function emailProviderFailure(error: { code?: string } | null) {
+  switch (error?.code) {
+    case "email_provider_disabled":
+      return new AppError(503,"Email verification is disabled in Supabase Auth. Enable the email provider and try again.","EMAIL_AUTH_DISABLED");
+    case "over_email_send_rate_limit":
+      return new AppError(429,"Too many emails were requested. Please wait before trying again.","EMAIL_RATE_LIMITED");
+    default:
+      return null;
+  }
+}
+
 // A single bounded refresh attempt avoids SDK backoff while the session row is locked.
 export async function rotateProviderCredentials(refreshToken: string, userId: string): Promise<ProviderCredentials | null> {
   const url = new URL("/auth/v1/token?grant_type=refresh_token", providerUrl());

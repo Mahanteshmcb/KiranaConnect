@@ -4,12 +4,13 @@ import type { Actor } from "./domain";
 import { invariant } from "./errors";
 import { appendAudit, changeCart, deduplicate, maxCartLines, placeOrder, reorder } from "./checkout";
 import { adjustStock, assignDelivery, createMerchant, decideSubstitution, openTicket, proposeSubstitution, resolveTicket, reviewDocument, reviewRefund,
-  provisionOperator, reassignMerchant, saveHours, saveStaff, saveStore, setStoreAvailability, transitionOrder, updateDelivery } from "./operations";
+  provisionDeliveryForStore, provisionOperator, reassignMerchant, saveHours, saveStaff, saveStore, setStoreAvailability, transitionOrder, updateDelivery } from "./operations";
 import { listProduct, saveCategory, saveProduct } from "./catalog-mutations";
 import { confirmPayment, startPayment } from "./payments";
 import { changeDeliveryAddress, saveDeliveryAddress } from "./addresses";
 
 export const uuid = z.uuid();
+const email = z.email().max(254).transform(value => value.toLowerCase());
 const description = z.string().trim().min(1).max(800);
 const shortText = z.string().trim().min(1).max(120);
 const paise = z.number().int().min(0).max(100_000_000);
@@ -47,9 +48,10 @@ export const actionSchema = z.discriminatedUnion("kind", [
   z.object({ kind:z.literal("resolve"),ticketId:uuid,note:description,refund:paise,restock:z.boolean().optional() }),
   z.object({ kind:z.literal("refund-review"),refundId:uuid,approve:z.boolean(),note:description }),
   z.object({ kind:z.literal("verify-store"),documentId:uuid,approve:z.boolean(),note:description }),
-  z.object({ kind:z.literal("merchant-create"),ownerId:uuid,name:shortText,slug,address:description,locality:shortText,lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180) }),
-  z.object({ kind:z.literal("merchant-owner"),storeId:uuid,ownerId:uuid }),
-  z.object({ kind:z.literal("operator-provision"),userId:uuid,role:z.enum(["retailer","delivery","support"]) }),
+  z.object({ kind:z.literal("merchant-create"),ownerEmail:email,name:shortText,slug,address:description,locality:shortText,lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180) }),
+  z.object({ kind:z.literal("merchant-owner"),storeId:uuid,ownerEmail:email }),
+  z.object({ kind:z.literal("operator-provision"),email,role:z.enum(["retailer","support"]) }),
+  z.object({ kind:z.literal("delivery-provision"),storeId:uuid,email }),
   z.object({ kind:z.literal("category-save"),name:shortText,slug }),
   z.object({ kind:z.literal("product-save"),categoryId:uuid,name:shortText,unit:z.string().trim().min(1).max(40),mrp:paise,barcode:z.string().trim().min(1).max(60) }),
   z.object({ kind:z.literal("product-list"),storeId:uuid,productId:uuid,quantity:z.number().int().min(0).max(1_000_000),price:paise,note:description }),
@@ -92,8 +94,9 @@ export function executeAction(actor: Actor, input: Action, key: string) {
       case "refund-review": return reviewRefund(tx,actor,input.refundId,input.approve,input.note);
       case "verify-store": return reviewDocument(tx,actor,input.documentId,input.approve,input.note);
       case "merchant-create": return createMerchant(tx,actor,input);
-      case "merchant-owner": return reassignMerchant(tx,actor,input.storeId,input.ownerId);
-      case "operator-provision": return provisionOperator(tx,actor,input.userId,input.role);
+      case "merchant-owner": return reassignMerchant(tx,actor,input.storeId,input.ownerEmail);
+      case "operator-provision": return provisionOperator(tx,actor,input.email,input.role);
+      case "delivery-provision": return provisionDeliveryForStore(tx,actor,input.storeId,input.email);
       case "category-save": return saveCategory(tx,actor,input);
       case "product-save": return saveProduct(tx,actor,input);
       case "product-list": return listProduct(tx,actor,input);

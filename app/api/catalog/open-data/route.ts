@@ -22,6 +22,7 @@ async function respond(request:Request, includeBody:boolean) {
     const tag = `"${createHash("sha256").update(data).digest("hex")}"`;
     const headers = {
       "cache-control":"public, max-age=3600",
+      "netlify-vary":"query=format",
       "etag":tag,
       "content-type":selected.type,
       "content-disposition":`attachment; filename="${selected.name}"`,

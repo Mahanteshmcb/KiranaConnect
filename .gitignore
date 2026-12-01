@@ -16,6 +16,7 @@ build/
 !.env.example
 !.env.sample
 *.pem
+CREDENTIALS.md
 
 # Supabase local state; keep migrations and config tracked
 supabase/.branches/

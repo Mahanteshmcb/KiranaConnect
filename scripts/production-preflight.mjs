@@ -1,7 +1,8 @@
-import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
+import { hostedDatabaseUrl } from "./database-tls.mjs";
+import { migrationHashes, releaseMigrationNames } from "./release-migrations.mjs";
 
 export function validateHostedEnvironment(env) {
   const errors = [];
@@ -32,13 +33,9 @@ export function validateHostedEnvironment(env) {
   for (const name of ["DATABASE_URL", "DATABASE_MIGRATION_URL"]) {
     if (!env[name]) continue;
     try {
-      const url = new URL(env[name]);
-      if (!["postgres:", "postgresql:"].includes(url.protocol) || !url.hostname ||
-          !url.username || !url.pathname.slice(1) || url.searchParams.getAll("sslmode").length !== 1 ||
-          url.searchParams.get("sslmode") !== "verify-full") throw new Error();
-      database[name] = url;
+      database[name] = hostedDatabaseUrl(env[name]);
     } catch {
-      errors.push(`${name} must be a PostgreSQL URL with sslmode=verify-full.`);
+      errors.push(`${name} must be a PostgreSQL URL with sslmode=verify-full and the bundled Supabase CA.`);
     }
   }
   const writer = database.DATABASE_URL;
@@ -75,10 +72,11 @@ export function validateHostedEnvironment(env) {
 
 async function verifyDatabase(connectionString) {
   const migrations = new URL("../database/", import.meta.url);
-  const names = (await readdir(migrations)).filter(file => /^\d{3}_.+\.sql$/.test(file));
+  const names = releaseMigrationNames(await readdir(migrations));
   if (!names.length) throw new Error("Release SQL migrations are missing.");
   const client = new pg.Client({
-    connectionString, connectionTimeoutMillis: 6000, statement_timeout: 8000, query_timeout: 8000,
+    connectionString: hostedDatabaseUrl(connectionString).href,
+    connectionTimeoutMillis: 6000, statement_timeout: 8000, query_timeout: 8000,
   });
   try {
     try {
@@ -87,7 +85,7 @@ async function verifyDatabase(connectionString) {
       throw new Error("The hosted database could not be reached with verified TLS.");
     }
     // Supavisor's backend connection is separate from the verified client TLS socket.
-    const tls = client.connection.stream.encrypted === true;
+    const tls = client.connection.stream.encrypted === true && client.connection.stream.authorized === true;
     const { rows: [role] } = await client.query(`SELECT
       pg_has_role(current_user, 'kirana_service', 'USAGE') AS inherits_service,
       NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls OR rolreplication)
@@ -102,8 +100,8 @@ async function verifyDatabase(connectionString) {
     const { rows } = await client.query("SELECT name, sha256 FROM public.kirana_schema_migrations");
     const applied = new Map(rows.map(row => [row.name, row.sha256]));
     for (const name of names) {
-      const checksum = createHash("sha256").update(await readFile(new URL(name, migrations))).digest("hex");
-      if (checksum !== applied.get(name)) throw new Error(`Missing or changed migration ${name}.`);
+      const hashes = migrationHashes(await readFile(new URL(name, migrations), "utf8"));
+      if (!hashes.matches(applied.get(name))) throw new Error(`Missing or changed migration ${name}.`);
     }
     await client.query("BEGIN READ ONLY");
     await client.query("SET LOCAL ROLE kirana_runtime");
@@ -136,8 +134,11 @@ async function verifyProviders(env) {
   const credentials = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString("base64");
   const id = encodeURIComponent(env.SUPABASE_PRIVATE_BUCKET);
   await Promise.all([
-    verifyProvider("Supabase Auth", new URL("/auth/v1/settings", env.SUPABASE_URL), {
+    verifyProvider("Supabase Auth email signup and confirmation", new URL("/auth/v1/settings", env.SUPABASE_URL), {
       apikey: env.SUPABASE_ANON_KEY,
+    }, async response => {
+      const settings = await response.json();
+      return settings.external?.email === true && settings.disable_signup === false && settings.mailer_autoconfirm === false;
     }),
     verifyProvider("Supabase private Storage", new URL(`/storage/v1/bucket/${id}`, env.SUPABASE_URL), {
       apikey: env.SUPABASE_STORAGE_KEY, authorization: `Bearer ${env.SUPABASE_STORAGE_KEY}`,

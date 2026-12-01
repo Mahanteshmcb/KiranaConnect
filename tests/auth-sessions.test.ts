@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { PGlite, type Transaction } from "@electric-sql/pglite";
-import { activeCredentials, assignedRole, privilegedRole } from "../lib/auth";
-import { phoneSignupProviderFailure } from "../lib/auth-provider";
+import { activeCredentials, assignedRole, privilegedRole, requestLoginOtp, signUp } from "../lib/auth";
+import { emailProviderFailure, phoneSignupProviderFailure } from "../lib/auth-provider";
 import { appOrigin, credentialsFromProvider, newSessionToken, openData, readEmailFlow,
   normalizePhone, sealData, sealEmailFlow, sessionContext, sessionHash, type ProviderCredentials } from "../lib/auth-credentials";
 import type { Sql } from "../lib/db";
@@ -12,6 +12,7 @@ const ownerId = "ca9ced55-cb1f-425d-a679-5ae167062c3b";
 const anotherId = "9d4b81bc-c66a-4eb2-9035-cb0ab1c62d8c";
 
 function configure() {
+  process.env.DEMO_MODE = "0";
   process.env.AUTH_SESSION_KEY = Buffer.alloc(32,7).toString("base64url");
   process.env.SUPABASE_URL = "https://auth.example.test";
   process.env.SUPABASE_ANON_KEY = "fixture-anon-key";
@@ -39,6 +40,8 @@ test("phone signup reports disabled SMS, delivery, and rate-limit errors",() => 
   assert.equal(limited?.status,429);
   assert.equal(limited?.code,"SMS_RATE_LIMITED");
   assert.equal(phoneSignupProviderFailure({ code:"weak_password" }),null);
+  assert.equal(emailProviderFailure({ code:"email_provider_disabled" })?.status,503);
+  assert.equal(emailProviderFailure({ code:"over_email_send_rate_limit" })?.status,429);
 });
 
 function providerReply(userId:string,refreshToken:string, exp = Math.floor(Date.now()/1000)+3600) {
@@ -109,6 +112,9 @@ test("email flow cookies bind intent and expiry and the application origin exclu
   const link = sealEmailFlow("signup",token);
   assert.equal(readEmailFlow(link,"signup")?.tokenHash,token);
   assert.equal(readEmailFlow(link,"recovery"),null);
+  const emailChange = sealEmailFlow("email_change",token);
+  assert.equal(readEmailFlow(emailChange,"email_change")?.tokenHash,token);
+  assert.equal(readEmailFlow(emailChange,"signup"),null);
   const expired = sealData("kirana-auth-flow",{ type:"recovery",tokenHash:token,expiresAt:0 });
   assert.equal(readEmailFlow(expired,"recovery"),null);
   assert.equal(appOrigin(),"https://shop.example.test");
@@ -116,6 +122,60 @@ test("email flow cookies bind intent and expiry and the application origin exclu
     process.env.APP_ORIGIN = invalid;
     assert.throws(appOrigin,/HTTPS origin/);
   }
+});
+
+test("passwordless OTP login does not create an account when the identifier is missing", async t => {
+  configure();
+  const requests:{ body:Record<string,unknown>; url:string }[] = [];
+  t.mock.method(globalThis,"fetch",async (input:URL|RequestInfo,options?:RequestInit) => {
+    requests.push({ url:String(input),body:JSON.parse(String(options?.body)) as Record<string,unknown> });
+    return Response.json({ error_code:"user_not_found",msg:"User not found" },{ status:400 });
+  });
+  await requestLoginOtp("phone","+919876543210");
+  await requestLoginOtp("email","owner@example.test");
+  assert.equal(requests.length,2);
+  for (const request of requests) {
+    assert.match(request.url,/\/auth\/v1\/otp$/);
+    assert.equal(request.body.create_user,false);
+  }
+  assert.equal(requests[0].body.phone,"+919876543210");
+  assert.equal(requests[1].body.email,"owner@example.test");
+});
+
+test("customer signup uses email confirmation and records the phone as contact data",async t => {
+  configure();
+  let request:{ url:string; body:Record<string,unknown> }|undefined;
+  t.mock.method(globalThis,"fetch",async (input:URL|RequestInfo,options?:RequestInit) => {
+    request = { url:String(input),body:JSON.parse(String(options?.body)) as Record<string,unknown> };
+    return Response.json({ user:{ id:ownerId,email:"owner@example.test",user_metadata:{} },session:null });
+  });
+  const result = await signUp("Owner@Example.test","98765 43210","strong-password-123","Owner Example");
+  assert.deepEqual(result,{ confirmationRequired:true,email:"owner@example.test" });
+  const signupUrl = new URL(request?.url ?? "https://invalid.example");
+  assert.equal(signupUrl.pathname,"/auth/v1/signup");
+  assert.equal(signupUrl.searchParams.get("redirect_to"),"https://shop.example.test/api/session/verify");
+  assert.equal(request?.body.email,"owner@example.test");
+  assert.deepEqual(request?.body.data,{ full_name:"Owner Example",contact_phone:"+919876543210" });
+});
+
+test("customer registration rejects a provider session issued without email confirmation",async t => {
+  configure();
+  let revoked = false;
+  t.mock.method(globalThis,"fetch",async (input:URL|RequestInfo) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/logout")) {
+      revoked = url.searchParams.get("scope") === "local";
+      return new Response(null,{ status:204 });
+    }
+    assert.equal(url.pathname,"/auth/v1/signup");
+    return Response.json({
+      ...providerReply(ownerId,"fixture-signup-refresh"),expires_in:3600,
+      user:{ id:ownerId,email:"owner@example.test",user_metadata:{} },
+    });
+  });
+  await assert.rejects(signUp("owner@example.test","98765 43210","fixture-password-123","Owner Example"),
+    { code:"EMAIL_CONFIRMATION_UNAVAILABLE" });
+  assert.equal(revoked,true);
 });
 
 test("expired sessions rotate once across reads and next refresh credentials remain private", async t => {

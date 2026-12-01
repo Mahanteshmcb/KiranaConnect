@@ -70,6 +70,8 @@ export type PaymentIncident = {
 };
 export type Workspace = {
   actor: Actor | null; demo: boolean; paymentMode: "demo" | "razorpay" | "disabled";
+  profile?: { full_name:string; email:string | null; phone_number:string | null };
+  isLocationPreview?:boolean;
   stores: Store[]; storeId?: string; nearbyStores?:NearbyStore[]; shoppingPoint?:Point; categories: Category[]; products: Product[];
   managedStores?:Store[];
   shopNextCursor: string | null; basketProducts: Product[]; addresses: Address[]; cart: { store_product_id: string; quantity: number }[]; orders: Order[];

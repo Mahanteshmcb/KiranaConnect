@@ -36,3 +36,7 @@ Open `http://localhost:3000/install` in a supported desktop browser. Service wor
 | Sign-out and account changes | Protected screens require the current session. The worker cache contains the public offline screen, icons and immutable build assets. |
 
 The source package contains the website installation flow. Google Play and App Store distribution would require separate signed packages, store accounts, and review. Verify the device matrix on an HTTPS staging deployment before advertising mobile installation publicly.
+
+## Embedded browsers
+
+The VS Code/Copilot embedded browser does not support native PWA installation. Copy the HTTPS site address into Chrome or Edge on desktop, or Safari on iPhone/iPad. If offline support is reported as unavailable, use a supported browser and confirm the site is opened over HTTPS.

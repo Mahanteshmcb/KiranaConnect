@@ -15,6 +15,7 @@ import { Empty, ErrorNote, Sheet } from "./ui";
 import { basketUrl, MobileNavigation, marketRoute, storeUrl } from "./market-navigation";
 import { MarketProduct } from "./market-product";
 import { OfflineNotice, useMobileApp } from "./mobile-app";
+import { PhoneNumberInput } from "./phone-number-input";
 
 type Drawer = "Demo workspaces" | "Account";
 const roleNames: Record<Role,string> = { customer:"Customer",retailer:"Retailer",delivery:"Delivery",support:"Support",admin:"Platform admin" };
@@ -61,6 +62,7 @@ export function Shell() {
   const route = useRef(view);
   route.current = view;
   const [data,setData] = useState<Workspace>();
+  const workspaceRequests = useRef(new Map<string,Promise<Workspace>>());
   const [drawer,setDrawer] = useState<Drawer>();
   const [search,setSearch] = useState("");
   const [error,setError] = useState("");
@@ -91,9 +93,17 @@ export function Shell() {
     if (order) parameters.set("order",order);
     if (basket!==undefined) parameters.set("basket",basket);
     const point = shoppingLocation.current;
-    const loaded = point
-      ? await request<Workspace>("/api/workspace",{ method:"POST",headers:{ "Content-Type":"application/json" },body:JSON.stringify({ ...point,store:chosen || undefined,order,basket }) })
-      : await request<Workspace>(`/api/workspace${parameters.size ? `?${parameters}` : ""}`);
+    const requestKey = point ? `POST:${JSON.stringify([point,chosen,order,basket])}` : `GET:${parameters.toString()}`;
+    let pending = workspaceRequests.current.get(requestKey);
+    if (!pending) {
+      pending = point
+        ? request<Workspace>("/api/workspace",{ method:"POST",headers:{ "Content-Type":"application/json" },body:JSON.stringify({ ...point,store:chosen || undefined,order,basket }) })
+        : request<Workspace>(`/api/workspace${parameters.size ? `?${parameters}` : ""}`);
+      workspaceRequests.current.set(requestKey,pending);
+    }
+    let loaded:Workspace;
+    try { loaded = await pending; }
+    finally { if (workspaceRequests.current.get(requestKey) === pending) workspaceRequests.current.delete(requestKey); }
     if (next === sequence.current) {
       selectedStore.current = loaded.storeId;
       setResolvedStore(requestedStore);
@@ -279,23 +289,57 @@ export function Shell() {
     });
   }
 
-  async function sessionForm(event:FormEvent<HTMLFormElement>, register:boolean) {
+  async function sessionForm(event:FormEvent<HTMLFormElement>, mode:"register"|"password"|"otp-request"|"otp-verify") {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const submitter = event.nativeEvent instanceof SubmitEvent ? event.nativeEvent.submitter : null;
+    const resendOtp = submitter instanceof HTMLButtonElement && submitter.value === "resend";
     const identity = String(form.get("identity") ?? "");
-    const password = String(form.get("password"));
+    const password = String(form.get("password") ?? "");
     const otp = String(form.get("otp") ?? "").trim();
-    await handle(async () => {
-      const result = await send<{ confirmationRequired?:boolean;phone?:string }>("/api/session",register
-        ? { mode:"register",phone:String(form.get("phone")),email:String(form.get("email") ?? ""),password,name:String(form.get("name")) }
-        : { mode:"login",identity,password,...(otp ? { otp } : {}) });
-      if (result.confirmationRequired) {
-        router.push(`/account/phone-confirm?phone=${encodeURIComponent(result.phone ?? String(form.get("phone")))}`);
+    let otpRequested = false;
+    const succeeded = await handle(async () => {
+      if (mode === "register") {
+        const result = await send<{ confirmationRequired?:boolean }>("/api/session",{
+          mode:"register",phone:String(form.get("phone") ?? ""),email:String(form.get("email") ?? ""),
+          password,name:String(form.get("name") ?? ""),
+        });
+        if (result.confirmationRequired) {
+          setDrawer(undefined);
+          setToast("If this is a new account, check your email to confirm it. Already registered? Choose Sign in or reset your password.");
+          return;
+        }
+      } else if (mode === "otp-request" || mode === "otp-verify" && resendOtp) {
+        const channel:"email" = "email";
+        const otpIdentity = String(form.get("otpEmail") ?? "");
+        await send("/api/session",{ mode:"otp-request",channel,identity:otpIdentity });
+        setToast("If an account matches those details, a sign-in code is on its way.");
+        otpRequested = true;
         return;
+      } else if (mode === "otp-verify") {
+        const channel:"email" = "email";
+        const otpIdentity = String(form.get("otpEmail") ?? "");
+        const token = String(form.get("token") ?? "").trim();
+        const authenticatorCode = String(form.get("authenticatorCode") ?? "").trim();
+        await send("/api/session",{ mode:"otp-verify",channel,identity:otpIdentity,token,
+          ...(authenticatorCode ? { authenticatorCode } : {}) });
+      } else {
+        await send("/api/session",{ mode:"login",identity,password,...(otp ? { otp } : {}) });
       }
       const next = await refresh();
       if (!next.actor) throw new Error("This account could not be signed in.");
       setDrawer(undefined);setSearch("");
+    });
+    return succeeded && otpRequested;
+  }
+
+  async function saveAccountProfile(profile:{ name:string;email:string;phone:string }) {
+    return handle(async () => {
+      const result = await send<{ emailChangePending:boolean }>("/api/session",{ mode:"profile-update",...profile });
+      await refresh();
+      setToast(result.emailChangePending
+        ? "Profile saved. Follow the confirmation link sent to your new email address."
+        : "Profile details saved.");
     });
   }
 
@@ -324,7 +368,8 @@ export function Shell() {
         <Link href="/" className="brand" aria-label="KiranaConnect home"><span className="brand-icon"><ShoppingBasket size={23} /></span><span>Kirana<span className="brand-accent">Connect</span></span></Link>
         {customer && <>
           <Link className="header-location" href="/nearby">
-            <MapPin size={19} /><span><small>Shopping near</small><strong>{data?.stores.find(store => store.id === data.storeId)?.locality ?? "Choose a location"}</strong></span><ChevronDown size={15} /></Link>
+            <MapPin size={19} /><span><small>Shopping near</small><strong>{data?.isLocationPreview ? "Koramangala preview"
+              : data?.stores.find(store => store.id === data.storeId)?.locality ?? "Choose a location"}</strong></span><ChevronDown size={15} /></Link>
           <label className="search-box"><Search size={18} /><span className="sr-only">Search groceries</span><input type="search" placeholder="Search for groceries…" maxLength={100} value={search} onChange={event => setSearch(event.target.value)}
             onKeyDown={event => { if (event.key==="Enter") { if (view.section!=="shop") router.push("/shop");else document.getElementById("catalog")?.scrollIntoView({ behavior:"smooth" }); } }} /></label>
           <span className="shop-scan"><BarcodeButton label="Scan to search" onCode={code => {
@@ -340,7 +385,8 @@ export function Shell() {
       </div>
     </header>
     <div className="utility"><div className="wrap utility-inner">
-      <span><Leaf size={15} /> {data?.demo ? "Koramangala pilot" : "Your neighbourhood market"}</span>
+      <span><Leaf size={15} /> {data?.demo ? "Koramangala pilot"
+        : data?.isLocationPreview ? "Koramangala sample storefront" : "Your neighbourhood market"}</span>
       <div>
         {!app.installed && <Link className="quiet-button install-entry" href="/install"><Download size={15} /> Install app</Link>}
         {data?.demo ? <button className="quiet-button" onClick={()=>open("Demo workspaces")}>
@@ -351,7 +397,15 @@ export function Shell() {
     </div></div>
     <div id="market-content" tabIndex={-1}>
       {!app.online && <OfflineNotice />}
-      {loading && <main className="wrap loading" role="status"><LoaderCircle size={21} className="spin" /> Loading KiranaConnect…</main>}
+      {loading && !data && <main className="wrap initial-loading" role="status" aria-live="polite">
+        <p className="initial-loading-label"><LoaderCircle size={20} className="spin" />
+          {view.section === "account" ? "Checking your account…" : "Finding nearby stores and products…"}</p>
+        <div className="loading-preview" aria-hidden="true">
+          <div className="loading-skeleton loading-hero" />
+          <div className="loading-categories">{Array.from({ length:7 },(_,index)=><span className="loading-skeleton" key={index} />)}</div>
+          <div className="loading-products">{Array.from({ length:6 },(_,index)=><span className="loading-skeleton" key={index} />)}</div>
+        </div>
+      </main>}
       {!drawer && error && <div className="wrap banner-error"><ErrorNote>{error}</ErrorNote>
         {(!data || view.basket!==resolvedBasket) && <button className="button outline" disabled={disabled} onClick={() => void handle(() => refresh())}>Retry</button>}</div>}
       {data && (pageTitle[view.section] || restricted ? <main className="wrap market-main">
@@ -383,8 +437,11 @@ export function Shell() {
           : view.section==="notifications" ? <section className="panel account-panel"><Notifications data={data} busy={disabled} mutate={mutate} /></section>
           : view.section==="account" && <section className="panel account-panel">
               {data.actor ? <div className="sheet-stack">
-                <h2>{data.actor.name}</h2><p>{roleNames[data.actor.role]}</p>
+                <h2>{data.profile?.full_name ?? data.actor.name}</h2><p>{roleNames[data.actor.role]}</p>
                 {!data.demo && <p className="subtle">Account ID: <code>{data.actor.id}</code></p>}
+                {!data.demo && data.profile && <ProfileForm key={`${data.profile.full_name}|${data.profile.email ?? ""}|${data.profile.phone_number ?? ""}`}
+                  profile={data.profile} busy={disabled} submit={saveAccountProfile} />}
+                {!data.demo && <PasswordChange busy={disabled} />}
                 {!data.demo && data.actor.role === "customer" && <AuthenticatorSetup busy={disabled} />}
                 <div className="account-links">
                   {customer ? <><Link href="/addresses">Delivery addresses</Link><Link href="/orders">Order history and help</Link></> : <Link href="/workbench">Open workspace</Link>}
@@ -422,7 +479,7 @@ function AuthenticatorSetup({ busy }:{ busy:boolean }) {
   const [message,setMessage] = useState("");
   return <section className="panel">
     <h3>Secure your account with an authenticator</h3>
-    <p className="subtle">An authenticator is required before an administrator can assign an operator role.</p>
+    <p className="subtle">Admin and support accounts need a six-digit code from an authenticator app such as Google Authenticator, Microsoft Authenticator, or Authy. This is separate from email and SMS.</p>
     {!factor ? <button className="button small outline" disabled={busy} onClick={async () => {
       try { setMessage("");setFactor(await send("/api/session",{ mode:"mfa-enroll" })); }
       catch(error) { setMessage(messageOf(error)); }
@@ -433,7 +490,7 @@ function AuthenticatorSetup({ busy }:{ busy:boolean }) {
         event.preventDefault();const values=new FormData(event.currentTarget);
         try {
           await send("/api/session",{ mode:"mfa-verify",factorId:factor.factorId,code:String(values.get("code")) });
-          setFactor(undefined);setMessage("Authenticator verified. Your account is ready for a verified operator role.");
+          setFactor(undefined);setMessage("Authenticator verified. An administrator can now assign an operator role.");
         } catch(error) { setMessage(messageOf(error)); }
       }}>
         <label className="field">Six-digit authenticator code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required /></label>
@@ -444,25 +501,137 @@ function AuthenticatorSetup({ busy }:{ busy:boolean }) {
   </section>;
 }
 
+function ProfileForm({ profile,busy,submit }:{
+  profile:NonNullable<Workspace["profile"]>;busy:boolean;
+  submit:(profile:{ name:string;email:string;phone:string })=>Promise<boolean>;
+}) {
+  const [values,setValues] = useState({ name:profile.full_name,email:profile.email ?? "",phone:profile.phone_number ?? "" });
+  useEffect(() => setValues({ name:profile.full_name,email:profile.email ?? "",phone:profile.phone_number ?? "" }),
+    [profile.full_name,profile.email,profile.phone_number]);
+  return <section className="panel">
+    <h3>Profile details</h3>
+    <form className="form-stack" onSubmit={event => {
+      event.preventDefault();
+      void submit(values);
+    }}>
+      <label className="field">Full name<input name="name" autoComplete="name" required maxLength={120} value={values.name}
+        onChange={event => setValues(current => ({ ...current,name:event.target.value }))} /></label>
+      <label className="field">Email address<input name="email" type="email" autoComplete="email" required maxLength={254} value={values.email}
+        onChange={event => setValues(current => ({ ...current,email:event.target.value }))} /></label>
+      <small>A changed email becomes your login address only after you confirm the link sent to it.</small>
+      <label className="field">Contact mobile number<PhoneNumberInput name="phone" required defaultValue={values.phone}
+        onChange={phone => setValues(current => ({ ...current,phone }))} /></label>
+      <small>Required for delivery and support. This contact number is not SMS-verified.</small>
+      <button className="button small" disabled={busy}>Save profile</button>
+    </form>
+  </section>;
+}
+
+function PasswordChange({ busy }:{ busy:boolean }) {
+  const [notice,setNotice] = useState("");
+  const [error,setError] = useState("");
+  const [saving,setSaving] = useState(false);
+  return <details className="account-password">
+    <summary>Change password</summary>
+    <form className="form-stack" onSubmit={async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const values = new FormData(form);
+      const password = String(values.get("password") ?? "");
+      if (password !== values.get("confirm")) { setError("The passwords don’t match.");setNotice("");return; }
+      try {
+        setSaving(true);
+        setError("");setNotice("");
+        await send("/api/session",{ mode:"password-change",password });
+        form.reset();setNotice("Password updated.");
+      } catch (reason) { setError(message(reason)); }
+      finally { setSaving(false); }
+    }}>
+      <label className="field">New password<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+      <label className="field">Confirm new password<input name="confirm" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+      <button className="button small" disabled={busy || saving}>{saving ? "Saving…" : "Save password"}</button>
+      {error && <p className="account-screen-error" role="alert">{error}</p>}
+      {notice && <p className="account-screen-success" role="status">{notice}</p>}
+    </form>
+  </details>;
+}
+
 function messageOf(error:unknown) {
   return error instanceof Error ? error.message : "The request could not be completed.";
 }
 
-function AccountForm({ busy, submit }: { busy:boolean;submit:(event:FormEvent<HTMLFormElement>,register:boolean) => void }) {
+function AccountForm({ busy, submit }: {
+  busy:boolean;
+  submit:(event:FormEvent<HTMLFormElement>,mode:"register"|"password"|"otp-request"|"otp-verify") => Promise<boolean>;
+}) {
+  const [selectedRole,setSelectedRole] = useState<"customer"|"delivery"|"retailer"|"admin">("customer");
   const [register,setRegister] = useState(false);
-  return <form className="form-stack" onSubmit={event => submit(event,register)}>
+  const [method,setMethod] = useState<"password"|"otp">("password");
+  const [otpRequested,setOtpRequested] = useState(false);
+  const [notice,setNotice] = useState("");
+  const form = useRef<HTMLFormElement>(null);
+  async function resendConfirmation() {
+    const field = form.current?.querySelector<HTMLInputElement>(register ? '[name="email"]' : '[name="identity"]');
+    const email = field?.value.trim() ?? "";
+    if (!email.includes("@")) { setNotice("Enter the email address used for this account first.");return; }
+    try {
+      await send("/api/session",{ mode:"resend-confirmation",email });
+      setNotice("If an unconfirmed account exists for that address, a confirmation email has been requested. Check your inbox and spam folder.");
+    } catch(error) { setNotice(messageOf(error)); }
+  }
+  return <form ref={form} className="form-stack" onSubmit={async event => {
+    const mode = register ? "register" : method === "password" ? "password" : otpRequested ? "otp-verify" : "otp-request";
+    if (await submit(event,mode)) setOtpRequested(true);
+  }}>
+    <div className="account-role-tabs" role="group" aria-label="Choose account type">
+      {([ ["customer","Customer"],["delivery","Delivery"],["retailer","Shop owner"],["admin","Admin"] ] as const).map(([role,label]) =>
+        <button key={role} type="button" aria-pressed={selectedRole===role} onClick={() => {
+          setSelectedRole(role);
+          if (role !== "customer") setRegister(false);
+        }}>{label}</button>)}
+    </div>
     {register && <label className="field">Full name<input name="name" autoComplete="name" required maxLength={120} /></label>}
     {register
       ? <>
-        <label className="field">Mobile number<input name="phone" type="tel" autoComplete="tel" placeholder="+91 98765 43210" required maxLength={32} /></label>
-        <small>We’ll text a verification code. Use your mobile number and password to sign in.</small>
-        <label className="field">Email address (optional)<input name="email" type="email" autoComplete="email" maxLength={254} /></label>
+        <label className="field">Email address<input name="email" type="email" autoComplete="email" maxLength={254} required /></label>
+        <label className="field">Mobile number (required)<PhoneNumberInput name="phone" required /></label>
+        <small>Required for delivery and support. We’ll send a confirmation link by email; SMS is not required, and this number is saved as contact information only.</small>
+        <label className="field">Password (12 characters or more)<input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
       </>
-      : <label className="field">Email or mobile number<input name="identity" type="text" autoComplete="username" required maxLength={254} /></label>}
-    <label className="field">{register ? "Password (12 characters or more)" : "Password"}<input name="password" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={register ? 12 : undefined} maxLength={register ? 128 : 200} required /></label>
-    {!register && <label className="field">Authenticator code (for support and admin)<input name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" /></label>}
-    <button className="button" disabled={busy}>{register ? "Create account" : "Sign in"}</button>
-    {!register && <a className="quiet-button" href="/account/recover">Forgot password?</a>}
-    <button className="quiet-button" type="button" onClick={() => setRegister(!register)}>{register ? "Already have an account? Sign in" : "Create a customer account"}</button>
+      : method === "password" ? <>
+        <label className="field">Email or mobile number<input name="identity" type="text" autoComplete="username" required maxLength={254} /></label>
+        <label className="field">Password<input name="password" type="password" autoComplete="current-password" maxLength={200} required /></label>
+        <label className="field">Authenticator code (for support and admin)<input name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" /></label>
+        <small>Only admin and support users need this code. Generate it in your authenticator app; it is not emailed or texted.</small>
+      </> : <>
+        <label className="field">Email address<input name="otpEmail" type="email" autoComplete="email" required maxLength={254} onChange={() => setOtpRequested(false)} /></label>
+        {otpRequested && <>
+          <label className="field">Six-digit sign-in code<input name="token" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required /></label>
+          <label className="field">Authenticator code (for support and admin)<input name="authenticatorCode" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" /></label>
+          <small>Enter the code sent to your email. Admin and support users also enter their separate authenticator-app code.</small>
+        </>}
+        <small>Use the email address for your existing account.</small>
+      </>}
+    <button className="button" disabled={busy}>{register ? "Create account" : method === "password" ? "Sign in" : otpRequested ? "Verify code" : "Send sign-in code"}</button>
+    {!register && method === "password" && <a className="quiet-button" href="/account/recover">Forgot password?</a>}
+    {method === "password" && <button className="quiet-button" type="button" disabled={busy} onClick={() => void resendConfirmation()}>Resend confirmation email</button>}
+    {notice && <p role="status" className="subtle">{notice}</p>}
+    {!register && method === "password" && <button className="quiet-button" type="button" onClick={() => {
+      setMethod("otp");setOtpRequested(false);
+    }}>Sign in with a one-time code</button>}
+    {!register && method === "otp" && otpRequested && <button className="quiet-button" type="submit" value="resend" formNoValidate>Send a new code</button>}
+    {!register && method === "otp" && <button className="quiet-button" type="button" onClick={() => {
+      setMethod("password");setOtpRequested(false);
+    }}>Use password instead</button>}
+    <p className="subtle account-role-guidance"><strong>{selectedRole === "retailer" ? "Shop owner" : selectedRole === "admin" ? "Admin" : selectedRole === "delivery" ? "Delivery" : "Customer"} access:</strong> {selectedRole === "customer"
+      ? "Create an account to order. New accounts start with customer access."
+      : selectedRole === "delivery"
+        ? "Ask your store owner to assign delivery access to your confirmed email address. Then sign in with that account."
+        : selectedRole === "retailer"
+          ? "Ask a platform admin to assign shop owner access to your confirmed email address. Then sign in with that account."
+          : "Sign in with the account assigned by the platform owner and enter a code from your enrolled authenticator."} Your assigned role determines which workspace opens.</p>
+    {selectedRole === "customer" && <button className="quiet-button" type="button" onClick={() => {
+      setRegister(!register);setMethod("password");setOtpRequested(false);
+    }}>{register ? "Already have an account? Sign in" : "Create a customer account"}</button>}
   </form>;
 }

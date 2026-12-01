@@ -93,9 +93,9 @@ Set `KIRANA_ENVIRONMENT=staging`, `DEMO_MODE=0` and an HTTPS `APP_ORIGIN` for ho
 
 ### Provision an operator
 
-Customers register and verify a phone number before an administrator assigns an operator role. The authenticated Platform admin workspace can provision retailer, delivery, or support access and assign an approved store to a provisioned retailer. New users should enroll a TOTP authenticator on their Account page before privileged access is granted.
+Customers register and verify their email before an administrator assigns retailer or support access by email. The mobile number collected at signup is required contact information and is not SMS-verified. Retailers add an already registered, email-confirmed customer as a delivery worker for their store; workers cannot see assignments for other stores. Users set their own passwords.
 
-The first administrator must be granted by a trusted database operator after confirming the owner's phone-verified Supabase Auth UUID and MFA enrollment. Do not use public signup, hard-coded credentials, or an unaudited SQL snippet to create an administrator. The owner uploads a verification document, the administrator approves the review, and the retailer chooses when the approved storefront accepts orders and lists items from the global catalog.
+Set `ADMIN_BOOTSTRAP_USER_ID` to the owner's email-confirmed Supabase Auth UUID in the server environment. That owner can claim the first administrator role after enrolling and verifying a TOTP authenticator; the database allows only one claim and audits it. Remove the setting after the claim. No default or shared administrator password is created. The owner uploads a verification document, the administrator approves the review, and the retailer controls when the approved storefront accepts orders and lists items from the global catalog.
 
 Hosted `PAYMENT_MODE` defaults to `disabled`; keep it disabled until payment settings and test transactions are reviewed. `demo` is no-charge, and `razorpay` must be explicitly configured for a payment test.
 

@@ -307,10 +307,10 @@ function StatusBadge({ product,inventory }: { product:CatalogProduct;inventory:b
 export function MerchantSetup({ mutate,busy }: { mutate:Mutate;busy:boolean }) {
   return <form className="form-stack panel-form" onSubmit={async event => {
     event.preventDefault();const form = event.currentTarget;const fields = new FormData(form);
-    if (await mutate({ kind:"merchant-create",ownerId:String(fields.get("owner")),name:String(fields.get("name")),slug:String(fields.get("slug")),
+    if (await mutate({ kind:"merchant-create",ownerEmail:String(fields.get("ownerEmail")),name:String(fields.get("name")),slug:String(fields.get("slug")),
       address:String(fields.get("address")),locality:String(fields.get("locality")),lat:Number(fields.get("lat")),lon:Number(fields.get("lon")) })) form.reset();
   }}>
-    <label className="field">Retailer account UUID<input name="owner" required minLength={36} maxLength={36} /></label>
+    <label className="field">Confirmed retailer email<input name="ownerEmail" type="email" required maxLength={254} autoComplete="email" /></label>
     <div className="form-row"><label className="field">Store name<input name="name" required maxLength={120} /></label>
     <label className="field">Store slug<input name="slug" required maxLength={70} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="store-name" /></label></div>
     <label className="field">Address<input name="address" required maxLength={800} /></label><label className="field">Locality<input name="locality" required maxLength={120} /></label>

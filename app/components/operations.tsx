@@ -98,10 +98,10 @@ export function Operations({ data, busy, mutate, upload, selectStore }: {
           {document.has_file && <FileLink purpose="merchant" id={document.id} />}
           {document.verification_status === "pending" && <ApprovalForm busy={busy} label="Review merchant" submit={(approve,note) => mutate({ kind:"verify-store",documentId:document.id,approve,note })} />}
         </article>)}</div> : <Empty title="No merchant applications" icon={<FileCheck2 size={27} />} />}</Section>
-        <Section title="Provision a verified account" description="Customers register and verify their phone before an administrator assigns an operator role.">
+        <Section title="Assign a retailer or support role" description="The person first creates a customer account and confirms their email. They keep their own password; delivery access is added by a store owner.">
           <OperatorProvision busy={busy} mutate={mutate} />
         </Section>
-        <Section title="Assign a store owner" description="Only a provisioned retailer can own a store.">
+        <Section title="Assign a store owner" description="Only a provisioned, email-confirmed retailer can own a store.">
           <StoreOwnerAssignment stores={data.managedStores ?? []} busy={busy} mutate={mutate} />
         </Section>
         <Section title="Refund approvals">{data.pendingRefunds.length ? <div className="card-grid">{data.pendingRefunds.map(refund => <article className="ops-card" key={refund.id}>
@@ -258,6 +258,17 @@ function StoreSettings({ data, busy, mutate, upload }: { data:Workspace;busy:boo
         <label className="check"><input type="checkbox" name="inventory" /> Manage inventory</label>
         <button className="button small" disabled={busy}>Save staff access</button></form></div>
     </Section>
+    <Section title="Delivery team" description="Add an existing customer with a confirmed email. Their delivery access is limited to this store and they set their own password.">
+      {data.workers.length ? <div className="panel-form">{data.workers.map(worker=><div className="record-row" key={worker.id}>
+        <div><strong>{worker.full_name}</strong><small>Delivery access for this store</small></div>
+      </div>)}</div> : <p className="subtle">No delivery workers are assigned to this store.</p>}
+      <form className="form-stack panel-form" onSubmit={async event => {
+        event.preventDefault();const form=event.currentTarget;const values=new FormData(form);
+        if(await mutate({ kind:"delivery-provision",storeId:store.id,email:String(values.get("email")) })) form.reset();
+      }}><label className="field">Confirmed customer email<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>
+        <button className="button small" disabled={busy}>Add delivery worker</button>
+      </form>
+    </Section>
     <Section title="Merchant verification documents">
       <div className="form-stack">
         {data.documents.map(document => <div className="record-row" key={document.id}>
@@ -273,10 +284,10 @@ function StoreSettings({ data, busy, mutate, upload }: { data:Workspace;busy:boo
 function OperatorProvision({ busy,mutate }:{ busy:boolean;mutate:Mutate }) {
   return <form className="form-stack panel-form" onSubmit={async event => {
     event.preventDefault();const form=event.currentTarget;const values=new FormData(form);
-    if(await mutate({ kind:"operator-provision",userId:String(values.get("userId")),role:values.get("role") as "retailer"|"delivery"|"support" })) form.reset();
+    if(await mutate({ kind:"operator-provision",email:String(values.get("email")),role:values.get("role") as "retailer"|"support" })) form.reset();
   }}>
-    <label className="field">Verified customer account UUID<input name="userId" required minLength={36} maxLength={36} /></label>
-    <label className="field">Role<select name="role"><option value="retailer">Retailer</option><option value="delivery">Delivery</option><option value="support">Support</option></select></label>
+    <label className="field">Confirmed customer email<input name="email" type="email" required maxLength={254} autoComplete="email" /></label>
+    <label className="field">Role<select name="role"><option value="retailer">Retailer</option><option value="support">Support</option></select></label>
     <button className="button small" disabled={busy}>Assign role</button>
   </form>;
 }
@@ -285,10 +296,10 @@ function StoreOwnerAssignment({ stores,busy,mutate }:{ stores:Workspace["managed
   if (!stores?.length) return <Empty title="No stores to assign">Create a store after a verified retailer account is provisioned.</Empty>;
   return <form className="form-stack panel-form" onSubmit={async event => {
     event.preventDefault();const values=new FormData(event.currentTarget);
-    await mutate({ kind:"merchant-owner",storeId:String(values.get("storeId")),ownerId:String(values.get("ownerId")) });
+    await mutate({ kind:"merchant-owner",storeId:String(values.get("storeId")),ownerEmail:String(values.get("ownerEmail")) });
   }}>
     <label className="field">Store<select name="storeId" required>{stores.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}</select></label>
-    <label className="field">Provisioned retailer UUID<input name="ownerId" required minLength={36} maxLength={36} /></label>
+    <label className="field">Confirmed retailer email<input name="ownerEmail" type="email" required maxLength={254} autoComplete="email" /></label>
     <button className="button small" disabled={busy}>Assign store owner</button>
   </form>;
 }

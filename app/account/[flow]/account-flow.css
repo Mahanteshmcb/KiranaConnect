@@ -43,6 +43,23 @@
   color:#20392d;
   font:inherit;
 }
+.account-screen-form input[type="hidden"] { display:none; }
+.phone-number-fields {
+  display:grid;
+  grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);
+  gap:0.5rem;
+}
+.phone-number-fields input,.phone-country-trigger {
+  min-width:0;
+  border:1px solid #abc4b5;
+  border-radius:0.5rem;
+  padding:0.7rem 0.8rem;
+  background:#fff;
+  color:#20392d;
+  font:inherit;
+}
+.phone-country-menu { border-color:#abc4b5; }
+.phone-country-menu>input { width:100%; }
 .account-screen-form button { justify-content:center; }
 .account-screen-links {
   display:flex;
@@ -62,4 +79,6 @@
 }
 .account-screen-error { background:#faeeee; color:#812a32; }
 .account-screen-success { background:#edf5ee; color:#204e34; }
+.account-screen-decision-note { margin:0; color:#53665a; font-size:0.92rem; line-height:1.5; }
+.account-flow-decline { justify-content:center; color:#812a32; }
 .account-screen-card :focus-visible { outline:2px solid #2b6547; outline-offset:3px; }

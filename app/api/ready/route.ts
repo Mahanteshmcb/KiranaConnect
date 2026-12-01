@@ -1,22 +1,22 @@
-import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { demoMode } from "@/lib/config";
 import { scopedRead, transaction } from "@/lib/db";
+import { migrationHashes, releaseMigrationNames } from "@/scripts/release-migrations.mjs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const noStore = { "Cache-Control": "no-store" };
 type Migration = { name: string; sha256: string };
-let releaseMigrations: Promise<Migration[]> | undefined;
+let releaseMigrations: ReturnType<typeof readReleaseMigrations> | undefined;
 
-async function readReleaseMigrations(): Promise<Migration[]> {
+async function readReleaseMigrations() {
   const directory = path.join(process.cwd(), "database");
-  const files = (await readdir(directory)).filter(file => /^\d{3}_.+\.sql$/.test(file));
+  const files = releaseMigrationNames(await readdir(directory));
   return Promise.all(files.map(async name => ({
     name,
-    sha256: createHash("sha256").update(await readFile(path.join(directory, name))).digest("hex"),
+    hashes: migrationHashes(await readFile(path.join(directory, name), "utf8")),
   })));
 }
 
@@ -33,7 +33,7 @@ export async function GET() {
         const rows = await tx.rows<Migration>("SELECT name, sha256 FROM public.kirana_schema_migrations");
         const postgis = await tx.one("SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'postgis'");
         const applied = new Map(rows.map(row => [row.name, row.sha256]));
-        return postgis && required.every(row => applied.get(row.name) === row.sha256);
+        return postgis && required.every(row => row.hashes.matches(applied.get(row.name)));
       });
       if (!compatible) return unavailable();
     }

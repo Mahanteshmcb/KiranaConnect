@@ -27,7 +27,7 @@ Create the private Supabase Storage bucket with a 4 MB object limit and PDF, PNG
 
 ## Set up the database
 
-Provision a PostgreSQL 16+ database with PostGIS available. The migration owner needs permission to create the application tables, dedicated roles and PostGIS extension, or the provider can enable PostGIS beforehand. Apply migration files using only the owner connection. The migration runner verifies stored SHA-256 checksums. Use a new numbered SQL file for a change to an applied migration.
+Provision a PostgreSQL 16+ database with PostGIS available. The migration owner needs permission to create the application tables, dedicated roles and PostGIS extension, or the provider can enable PostGIS beforehand. For hosted operator verification it also needs access to read the verified identity metadata in `auth.users`. Confirm a recoverable backup or point-in-time recovery before running migrations. Set `KIRANA_ENVIRONMENT` to the target environment and use the owner connection. Migration 024 applies to staging only. The runner verifies the stored SHA-256 checksums of existing release migrations before applying pending files and recognizes the historical Windows and Linux line endings. Use a new numbered SQL file for changes to an applied migration.
 
 ```sh
 node --env-file-if-exists=.env.local scripts/migrate.mjs
@@ -56,7 +56,9 @@ node --env-file-if-exists=.env.local scripts/production-preflight.mjs --provider
 
 ## Build and roll out
 
-For Netlify staging, the Next build output is isolated in `.netlify/next` so a local `next dev` process can keep using `.next`. The Next.js adapter includes root `.env`, `.env.production`, `.env.local`, and `.env.production.local` files in its server function when present. Keep those files out of a deployment build; configure secrets in Netlify and verify the generated function contains no `.env*` files before deploying.
+For Netlify staging, the Next build output is isolated in `.netlify/next` so a local `next dev` process can keep using `.next`. The Netlify build command checks that the checkout is free of local environment files and `CREDENTIALS.md`. The Next.js adapter includes local environment files in its server function when present. Configure runtime secrets in Netlify and verify the generated function contains the bundled CA and no local environment files before deploying.
+
+Set the exact staging and production origins in their respective Functions scopes. Run preflight from a release runner with the configured secrets injected. Netlify's write-only settings are masked when read from the CLI outside its hosted environment.
 
 The current staging URL has been approved for public preview, but it is not ready for live customer orders. Do not use real customer data or live payments until SMTP, payment credentials and webhooks, merchant listings, and role-based acceptance tests are complete. This workspace's `netlify.toml` also uses an absolute `build.base` override because no Git repository is configured and the Netlify CLI otherwise resolves the site root to the parent folder. Replace it with the repository root before moving the workspace or enabling Git-based builds.
 

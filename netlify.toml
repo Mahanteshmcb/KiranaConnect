@@ -1,5 +1,5 @@
 [build]
-command = "npm run build"
+command = "node scripts/check-netlify-source.mjs && npm run build"
 publish = ".netlify/next"
 
 [build.environment]

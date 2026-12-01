@@ -4,6 +4,7 @@ import type { Actor } from "./domain";
 import { invariant } from "./errors";
 import { updateListing } from "./catalog-mutations";
 import { appendAudit, createRefund, orderEvent, settleInventory } from "./checkout";
+import { demoMode } from "./config";
 
 type LockedOrder = { id: string; customer_id: string; store_id: string; status: string; subtotal_paise: number; total_paise: number };
 
@@ -102,7 +103,9 @@ export async function assignDelivery(tx: Sql, actor: Actor, id: string, worker: 
   const order = await getOrder(tx,id);
   await requireStore(tx,actor,order.store_id,"orders");
   invariant(order.status === "packed",409,"Pack the order before assigning delivery.");
-  invariant(await tx.one("SELECT 1 FROM user_roles WHERE user_id=$1 AND role_name='delivery'",[worker]),404,"Delivery worker not found.");
+  invariant(await tx.one(`SELECT 1 FROM user_roles r JOIN store_staff ss ON ss.user_id=r.user_id
+    WHERE r.user_id=$1 AND r.role_name='delivery' AND ss.store_id=$2 AND ss.staff_role='delivery'`,[worker,order.store_id]),
+    404,"This delivery worker is not assigned to the store.");
   const saved = await tx.one(`INSERT INTO delivery_tasks(order_id,worker_id,status) VALUES($1,$2,'assigned')
     ON CONFLICT(order_id) DO UPDATE SET worker_id=excluded.worker_id WHERE delivery_tasks.status='assigned' RETURNING id`,[id,worker]);
   invariant(saved,409,"The worker already accepted this assignment.");
@@ -273,39 +276,64 @@ export async function reviewDocument(tx: Sql, actor: Actor, id: string, approve:
   return { approved:approve };
 }
 
-export async function provisionOperator(tx:Sql, actor:Actor, userId:string, role:"retailer"|"delivery"|"support") {
-  invariant(actor.role === "admin",403,"This action requires administrator access.");
-  await tx.run("SELECT public.kc_provision_operator($1,$2,$3)",[actor.id,userId,role]);
-  await appendAudit(tx,actor,"operator.provision",userId,{ role });
-  return { userId,role };
+async function findVerifiedAccount(tx:Sql,email:string,role:"customer"|"retailer") {
+  const accounts = await tx.rows<{ id:string }>(`SELECT p.id FROM profiles p JOIN user_roles r ON r.user_id=p.id
+    WHERE p.email IS NOT NULL AND lower(p.email)=lower($1) AND r.role_name=$2
+    ORDER BY p.id LIMIT 2 FOR UPDATE OF p`,[email.trim(),role]);
+  invariant(accounts.length===1,404,role==="retailer"
+    ? "No unique, email-confirmed retailer account was found for that address."
+    : "No unique, email-confirmed customer account was found for that address.");
+  if (!demoMode()) {
+    const identity = await tx.one<{ confirmed:boolean }>(
+      "SELECT public.kc_verified_auth_email($1,$2) AS confirmed",[accounts[0].id,email]);
+    invariant(identity?.confirmed,404,"No active, email-confirmed account was found for that address.");
+  }
+  return accounts[0];
 }
 
-async function verifiedRetailer(tx:Sql,userId:string) {
-  return tx.one(`SELECT 1 FROM profiles p JOIN user_roles r ON r.user_id=p.id
-    WHERE p.id=$1 AND p.phone_number IS NOT NULL AND r.role_name='retailer'`,[userId]);
+export async function provisionOperator(tx:Sql, actor:Actor, email:string, role:"retailer"|"support") {
+  invariant(actor.role === "admin",403,"This action requires administrator access.");
+  const target = await findVerifiedAccount(tx,email,"customer");
+  const existing = await tx.rows<{ role_name:string }>(
+    "SELECT role_name FROM user_roles WHERE user_id=$1 AND role_name<>'customer'",[target.id]);
+  invariant(existing.every(row => row.role_name === role),409,"This account already has another operator role.");
+  if (existing.length) return { userId:target.id,role };
+  await tx.run("SELECT public.kc_provision_operator($1,$2,$3)",[actor.id,target.id,role]);
+  await appendAudit(tx,actor,"operator.provision",target.id,{ role });
+  return { userId:target.id,role };
 }
 
-export async function reassignMerchant(tx:Sql, actor:Actor, storeId:string, ownerId:string) {
+export async function provisionDeliveryForStore(tx:Sql,actor:Actor,storeId:string,email:string) {
+  invariant(actor.role==="retailer",403,"This action requires retailer access.");
+  invariant(await tx.one("SELECT 1 FROM stores WHERE id=$1 AND owner_id=$2",[storeId,actor.id]),
+    403,"Only the store owner can add a delivery worker.");
+  const target = await findVerifiedAccount(tx,email,"customer");
+  const worker = await tx.one<{ user_id:string }>(
+    "SELECT public.kc_provision_delivery_for_store($1,$2,$3) AS user_id",[actor.id,storeId,email.trim()]);
+  invariant(worker?.user_id === target.id,409,"The account already has access to this store or has another operator role.");
+  await appendAudit(tx,actor,"delivery.provision",worker.user_id,{ storeId });
+  return { userId:worker.user_id,storeId };
+}
+
+export async function reassignMerchant(tx:Sql, actor:Actor, storeId:string, ownerEmail:string) {
   invariant(actor.role === "admin",403,"This action requires administrator access.");
-  invariant(await verifiedRetailer(tx,ownerId),
-    404,"A provisioned retailer account is required.");
-  const store = await tx.one<{ owner_id:string }>("UPDATE stores SET owner_id=$2 WHERE id=$1 RETURNING owner_id",[storeId,ownerId]);
+  const owner = await findVerifiedAccount(tx,ownerEmail,"retailer");
+  const store = await tx.one<{ owner_id:string }>("UPDATE stores SET owner_id=$2 WHERE id=$1 RETURNING owner_id",[storeId,owner.id]);
   invariant(store,404,"Store not found.");
-  await appendAudit(tx,actor,"merchant.owner_assigned",storeId,{ ownerId });
-  return { storeId,ownerId };
+  await appendAudit(tx,actor,"merchant.owner_assigned",storeId,{ ownerId:owner.id });
+  return { storeId,ownerId:owner.id };
 }
 
-export async function createMerchant(tx:Sql, actor:Actor, input:{ ownerId:string;name:string;slug:string;address:string;locality:string;lat:number;lon:number }) {
+export async function createMerchant(tx:Sql, actor:Actor, input:{ ownerEmail:string;name:string;slug:string;address:string;locality:string;lat:number;lon:number }) {
   invariant(actor.role === "admin",403,"This action requires administrator access.");
-  invariant(await verifiedRetailer(tx,input.ownerId),
-    404,"Provision a retailer account before creating its store.");
+  const owner = await findVerifiedAccount(tx,input.ownerEmail,"retailer");
   const store = await tx.one<{ id:string }>(`INSERT INTO stores(owner_id,name,slug,address_line,locality,latitude,longitude)
     VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(slug) DO NOTHING RETURNING id`,
-  [input.ownerId,input.name,input.slug,input.address,input.locality,input.lat,input.lon]);
+  [owner.id,input.name,input.slug,input.address,input.locality,input.lat,input.lon]);
   invariant(store,409,"A store already uses this slug.");
   await tx.run("INSERT INTO store_delivery_settings(store_id,max_radius_meters,min_order_paise,base_delivery_fee_paise) VALUES($1,4000,0,2500)",[store.id]);
   await tx.run(`INSERT INTO store_business_hours(store_id,day_of_week,open_time,close_time)
     SELECT $1,d,'08:00','22:00' FROM generate_series(0,6) d`,[store.id]);
-  await appendAudit(tx,actor,"merchant.store_created",store.id,{ ownerId:input.ownerId });
+  await appendAudit(tx,actor,"merchant.store_created",store.id,{ ownerId:owner.id });
   return store;
 }
