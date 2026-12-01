@@ -30,6 +30,7 @@ Image credits for the new assets: [Shelley Pauls, fresh market vegetables](https
 
 ## Milestone 2: API request audit
 
+- Initial local demo browser measurement: one `/api/workspace` request on a fresh home load; carousel slide selection issued no API requests. This does not cover other routes, roles, or hosted runtime behavior.
 - [ ] Build an endpoint inventory by route, screen, role, and trigger, including workspace, catalog, quotes, account, orders, and operations.
 - [ ] Measure browser network requests for initial load and representative navigation; distinguish intentional polling, retries, pagination, and writes from duplicate reads.
 - [ ] Ensure identical concurrent reads are deduplicated and cancelled requests do not update stale UI.
